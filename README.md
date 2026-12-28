@@ -1,6 +1,8 @@
-# render-lab
+# KaleidoRender
 
 **从零实现的光线追踪 → 路径追踪 → 可微渲染**（C++17 + PyTorch，无渲染库依赖）
+
+> 名字取自万花筒（kaleidoscope）：镜面、玻璃与光转出一个对称的梦。词源是希腊语 *kalos*（美）+ *eidos*（形）+ *skopeo*（看）——「观察美的形状的仪器」。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)]()
@@ -104,7 +106,7 @@
 ## 仓库结构
 
 ```
-render-lab/
+KaleidoRender/
 ├── README.md                      # 本文件
 ├── LICENSE                        # MIT
 ├── assets/
