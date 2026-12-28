@@ -1,0 +1,1 @@
+scene=fog 800x600 spp=2025 (45x45) max_depth=24 clamp=10.0 mis=1 lt=0 env=none vol=hetero aperture=0.000 exposure=1.00 tonemap=aces threads=80 time=300.63s -> results/fog_blobs.ppm

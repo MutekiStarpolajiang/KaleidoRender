@@ -1,5 +1,6 @@
 // 场景与 Monte Carlo 路径追踪积分器
 // v0.4：PT + 光迹追踪（light tracing）分区式双向路径追踪——焦散路径（diffuse → delta → 光源）由光迹追踪采样
+// v0.5：参与介质（homogeneous + heterogeneous delta tracking）、HG 相函数、方向光（太阳）、介质透过率与体积 NEE
 #pragma once
 #include <vector>
 #include <string>
@@ -11,6 +12,7 @@
 #include "hittable.h"
 #include "bsdf.h"
 #include "envmap.h"
+#include "volume.h"
 
 struct Camera {
     Vec3 lookfrom, lookat, vup;
@@ -81,6 +83,12 @@ struct Scene {
     bool use_lt = true;         // v0.4：光迹追踪（焦散路径）；--no-lt 关闭
     bool lt_only = false;       // --lt-only：只渲染光迹追踪的焦散贡献（调试 / 可视化）
 
+    // ---- v0.5：参与介质与方向光 ----
+    VolMedium vol;              // 平板状参与介质（enabled=false 时不影响原有场景）
+    bool has_sun = false;       // 方向光（平行光，delta 光源）：从 -sun_dir 方向射来，辐亮度 sun_radiance
+    Vec3 sun_dir{0, -1, 0};     // 光传播方向
+    Vec3 sun_radiance{1, 1, 1};
+
     bool hit(const Ray& r, double tmin, double tmax, HitRecord& rec) const {
         bool any = false;
         double best = tmax;
@@ -144,10 +152,265 @@ struct Scene {
         return Vec3(0, 0, 0);
     }
 
+    // ================= v0.5：参与介质（体积路径追踪） =================
+    // 介质透过率：均匀介质解析 exp(-σt·L)；异质介质用 ratio tracking 无偏估计
+    double transmittance(const Vec3& p, const Vec3& dir, double dist) const {
+        if (!vol.enabled) return 1.0;
+        Ray r(p, dir);
+        double t0, t1;
+        if (!vol.slab_interval(r, dist, t0, t1)) return 1.0;
+        if (!vol.heterogeneous) return std::exp(-vol.sigma_t_base() * (t1 - t0));
+        double T = 1.0, t = t0;
+        const double stm = vol.sigma_t_max();
+        for (int i = 0; i < 10000; ++i) {
+            double s = -std::log(1.0 - rand01()) / stm;
+            if (t + s >= t1) break;
+            t += s;
+            T *= 1.0 - vol.sigma_t(r.at(t)) / stm;
+            if (T < 1e-5) return 0.0;
+        }
+        return T;
+    }
+
+    // 体积路径追踪（analog 采样）：与 trace() 相同的 NEE + BSDF 采样 + MIS + 俄罗斯轮盘，
+    // 区别是在介质段内按 σt 采样真实碰撞（异质用 delta tracking 虚碰撞），HG 相函数散射，
+    // 所有 NEE 连到光源的线段乘以介质透过率。表面逻辑与 trace() 一致。
+    Vec3 trace_vol(const Ray& r0) const {
+        Ray r = r0;
+        Vec3 throughput(1, 1, 1);
+        Vec3 radiance(0, 0, 0);
+        const double eps = 1e-4;
+        bool prev_delta = true;
+        double prev_pdf = 0.0;
+        Vec3 prev_p(0, 0, 0);
+        const double st_max = vol.sigma_t_max();
+
+        for (int bounce = 0; bounce <= max_depth; ++bounce) {
+            HitRecord rec;
+            bool hit_surf = hit(r, eps, 1e30, rec);
+            double t_surf = hit_surf ? rec.t : 1e30;
+
+            // ---- 介质事件：进入边界（Fresnel 反射/折射）→ 内部碰撞或出射边界 ----
+            if (vol.enabled) {
+                const double veps = 1e-7;
+                bool inside = vol.strictly_inside(r.o);   // 严格在介质区域内部
+                double t0 = 0.0, t1 = 0.0;
+                bool seg = vol.slab_interval(r, t_surf, t0, t1);
+                if (!inside && seg) {
+                    // 从外部到达平板边界：Fresnel 反射（回到空气）或折射进入（ior=1 时为恒等）
+                    Vec3 p = r.at(t0);
+                    bool refl = false; double R = 0.0;
+                    Vec3 nd = slab_refract_or_reflect(r.d, 1.0, vol.ior, refl, R);
+                    prev_delta = true; prev_pdf = 0.0; prev_p = p;
+                    r = Ray(p + nd * veps, nd);
+                    continue;
+                }
+                if (inside && seg) {
+                    double t = 0.0;
+                    bool scattered = false;
+                    for (int iter = 0; iter < 100000; ++iter) {
+                        double st_local = vol.heterogeneous ? st_max : vol.sigma_t_base();
+                        double s = (st_local > 0.0) ? -std::log(1.0 - rand01()) / st_local : 1e30;
+                        if (t + s >= t1) break;                    // 穿过介质段，无真实碰撞
+                        t += s;
+                        Vec3 p = r.at(t);
+                        if (vol.heterogeneous && rand01() * st_max >= vol.sigma_t(p)) continue;  // 虚碰撞
+                        double stp = vol.sigma_t(p), sap = vol.sigma_a_at(p);
+                        if (stp <= 0.0) continue;
+                        if (rand01() < sap / stp) return radiance; // 吸收
+                        // HG 相函数散射
+                        Vec3 wi = sample_hg_dir(r.d, vol.g);
+                        double pdf_phase = hg_phase(vol.g, dot(r.d, wi));
+                        // NEE：方向光（太阳，delta 光源，无需 MIS）
+                        if (has_sun) {
+                            Vec3 l = normalize(-sun_dir);
+                            double T = transmittance(p, l, 1e30);
+                            radiance += throughput * sun_radiance * (hg_phase(vol.g, dot(r.d, l)) * T);
+                        }
+                        // NEE：面积光
+                        if (has_light) {
+                            Vec3 lp = light.sample_point();
+                            Vec3 toL = lp - p;
+                            double d2 = toL.length2(), dist = std::sqrt(d2);
+                            Vec3 l = toL / dist;
+                            double cos_l = std::fabs(dot(light.normal, l));
+                            if (cos_l > 1e-6 && dist > eps) {
+                                double T = transmittance(p, l, dist - eps);
+                                if (T > 0.0 && !occluded(Ray(p + l * eps, l), eps, dist - eps)) {
+                                    double pdf_light = (1.0 / light.area) * d2 / cos_l;
+                                    double pdf_p = hg_phase(vol.g, dot(r.d, l));
+                                    double w = use_mis ? power_heuristic(pdf_light, pdf_p) : 1.0;
+                                    radiance += throughput * light.emit * (pdf_p * T * cos_l * light.area / d2 * w);
+                                }
+                            }
+                        }
+                        // NEE：HDR 环境贴图
+                        if (env.valid()) {
+                            Vec3 l; double pdf_env = 0.0;
+                            if (env_uniform) { l = random_unit_vector(); pdf_env = 1.0 / (4.0 * M_PI); }
+                            else l = env.sample(rand01(), rand01(), pdf_env);
+                            if (pdf_env > 0.0) {
+                                double T = transmittance(p, l, 1e30);
+                                if (T > 0.0 && !occluded(Ray(p + l * eps, l), eps, 1e30)) {
+                                    double pdf_p = hg_phase(vol.g, dot(r.d, l));
+                                    double w = use_mis ? power_heuristic(pdf_env, pdf_p) : 1.0;
+                                    radiance += throughput * env.eval(l) * (pdf_p * T * w / pdf_env);
+                                }
+                            }
+                        }
+                        // 相函数采样继续（按相函数精确采样，权重不变）
+                        prev_delta = false; prev_pdf = pdf_phase; prev_p = p;
+                        r = Ray(p, wi);
+                        scattered = true;
+                        break;
+                    }
+                    if (scattered) {
+                        if (bounce >= 3) {
+                            double q = std::min(0.95, std::max(0.05, std::max({throughput.x, throughput.y, throughput.z})));
+                            if (rand01() > q) break;
+                            throughput = throughput / q;
+                        }
+                        continue;
+                    }
+                    if (t1 < t_surf) {
+                        // 出射边界：Fresnel 反射（留在介质内）或折射逸出
+                        Vec3 p = r.at(t1);
+                        bool refl = false; double R = 0.0;
+                        Vec3 nd = slab_refract_or_reflect(r.d, vol.ior, 1.0, refl, R);
+                        prev_delta = true; prev_pdf = 0.0; prev_p = p;
+                        r = Ray(p + nd * veps, nd);
+                        continue;
+                    }
+                }
+            }
+
+            // ---- 未在介质内散射：表面命中或逃逸 ----
+            if (!hit_surf) {
+                Vec3 Le = use_env ? env_radiance(r.d) : background;
+                double w = 1.0;
+                if (env.valid()) {
+                    Le = env.eval(r.d);
+                    if (!prev_delta) {
+                        if (use_mis) {
+                            double pdf_env = env_uniform ? (1.0 / (4.0 * M_PI)) : env.pdf(r.d);
+                            w = power_heuristic(prev_pdf, pdf_env);
+                        } else {
+                            w = 0.0;
+                        }
+                    }
+                }
+                radiance += throughput * Le * w;
+                break;
+            }
+            const Material& m = mats[rec.mat];
+            if (m.type == MAT_LIGHT) {
+                double w = 1.0;
+                if (!prev_delta) {
+                    if (use_mis) {
+                        double pdf_light = light_pdf_solid(prev_p, rec.p);
+                        w = power_heuristic(prev_pdf, pdf_light);
+                    } else {
+                        w = 0.0;
+                    }
+                }
+                radiance += throughput * m.emit * w;
+                break;
+            }
+            Vec3 p = rec.p, n = rec.n;
+            Vec3 albedo = albedo_at(m, p);
+            Vec3 wo = -r.d;
+            bool delta_mat = (m.type == MAT_METAL || m.type == MAT_GLASS);
+
+            // 直接光：面积光（含介质透过率）
+            if (!delta_mat && has_light) {
+                Vec3 lp = light.sample_point();
+                Vec3 toL = lp - p;
+                double dist2 = toL.length2(), dist = std::sqrt(dist2);
+                Vec3 l = toL / dist;
+                double ndl = dot(n, l);
+                double cos_light = std::fabs(dot(light.normal, l));
+                if (ndl > 0 && cos_light > 1e-6) {
+                    double T = transmittance(p + n * eps, l, dist - eps);
+                    if (T > 0.0 && !occluded(Ray(p + n * eps, l), eps, dist - eps)) {
+                        double pdf_light = (1.0 / light.area) * dist2 / cos_light;
+                        double pdf_bsdf = 0.0;
+                        Vec3 fcos = bsdf_eval(m, albedo, n, wo, l, pdf_bsdf);
+                        double w = use_mis ? power_heuristic(pdf_light, pdf_bsdf) : 1.0;
+                        radiance += throughput * fcos * light.emit * (w * T / pdf_light);
+                    }
+                }
+            }
+            // 直接光：方向光（太阳）
+            if (!delta_mat && has_sun) {
+                Vec3 l = normalize(-sun_dir);
+                if (dot(n, l) > 0.0) {
+                    double pdf_bsdf = 0.0;
+                    Vec3 fcos = bsdf_eval(m, albedo, n, wo, l, pdf_bsdf);
+                    double T = transmittance(p + n * eps, l, 1e30);
+                    radiance += throughput * fcos * sun_radiance * T;
+                }
+            }
+            // 直接光：HDR 环境贴图
+            if (!delta_mat && env.valid()) {
+                Vec3 l; double pdf_env = 0.0;
+                if (env_uniform) { l = random_unit_vector(); pdf_env = 1.0 / (4.0 * M_PI); }
+                else l = env.sample(rand01(), rand01(), pdf_env);
+                double ndl = dot(n, l);
+                if (ndl > 0 && pdf_env > 0) {
+                    double T = transmittance(p + n * eps, l, 1e30);
+                    if (T > 0.0 && !occluded(Ray(p + n * eps, l), eps, 1e30)) {
+                        double pdf_bsdf = 0.0;
+                        Vec3 fcos = bsdf_eval(m, albedo, n, wo, l, pdf_bsdf);
+                        double w = use_mis ? power_heuristic(pdf_env, pdf_bsdf) : 1.0;
+                        radiance += throughput * fcos * env.eval(l) * (w * T / pdf_env);
+                    }
+                }
+            }
+
+            // BSDF 采样（同 v0.4）
+            BSDFSample s;
+            if (m.type == MAT_DIFFUSE || m.type == MAT_CHECKER) {
+                s = bsdf_sample_lambert(albedo, n);
+            } else if (m.type == MAT_ROUGH) {
+                s = bsdf_sample_rough(m, albedo, n, wo);
+            } else if (m.type == MAT_METAL) {
+                Vec3 dir = normalize(reflect(r.d, n)) + random_unit_vector() * m.fuzz;
+                if (dot(dir, n) <= 0) break;
+                s.dir = dir; s.weight = albedo; s.delta = true;
+            } else if (m.type == MAT_GLASS) {
+                double eta_ratio = rec.front ? (1.0 / m.ior) : m.ior;
+                double cos_theta = std::min(dot(-r.d, n), 1.0);
+                double sin_theta = std::sqrt(std::max(0.0, 1.0 - cos_theta * cos_theta));
+                if (eta_ratio * sin_theta > 1.0) {
+                    s.dir = reflect(r.d, n);
+                } else {
+                    double r0 = (1.0 - m.ior) / (1.0 + m.ior); r0 *= r0;
+                    double fresnel = r0 + (1.0 - r0) * std::pow(1.0 - cos_theta, 5.0);
+                    if (rand01() < fresnel) s.dir = reflect(r.d, n);
+                    else s.dir = normalize(refract(r.d, n, eta_ratio));
+                }
+                s.weight = albedo; s.delta = true;
+            } else {
+                break;
+            }
+            if (s.weight.length2() <= 0.0) break;
+            throughput = throughput * s.weight;
+            prev_delta = s.delta; prev_pdf = s.pdf; prev_p = p;
+            r = Ray(p + n * (dot(s.dir, n) >= 0 ? eps : -eps), s.dir);
+            if (bounce >= 3) {
+                double q = std::min(0.95, std::max(0.05, std::max({throughput.x, throughput.y, throughput.z})));
+                if (rand01() > q) break;
+                throughput = throughput / q;
+            }
+        }
+        return radiance;
+    }
+
     // 迭代式路径追踪：NEE + BSDF 采样，用平衡启发式做 MIS
     // v0.4：焦散路径（相机子路径含非 delta 顶点且以 delta 顶点接到光源，即 diffuse → delta → light）
     //       在这里丢弃（w = 0），交给 trace_light_path 从光源一侧采样——两者按路径类型分区，无重复计数
     Vec3 trace(const Ray& r0) const {
+        if (vol.enabled) return trace_vol(r0);   // v0.5：有介质时走体积路径追踪
         Ray r = r0;
         Vec3 throughput(1, 1, 1);
         Vec3 radiance(0, 0, 0);
@@ -591,5 +854,42 @@ inline Scene build_caustic() {
     sc.spheres.emplace_back(Vec3(-0.85, 0.45, 0.75), 0.45, 4);
     sc.spheres.emplace_back(Vec3(0.0, 0.32, -0.9), 0.32, 6);
     sc.spheres.emplace_back(Vec3(1.55, 0.35, -0.6), 0.35, 7);
+    return sc;
+}
+
+// ---------- 场景 6：体积验证平板（v0.5）——无几何，只有参与介质平板 + 方向光/背景 ----------
+// 对应 tissue-optics-mc / MCML 的半无限或有限厚平板：y ∈ [-d, 0]，垂直入射的平行光（太阳）
+inline Scene build_slab_volume(double d, double sa, double ss, double g, double ior, const std::string& blobs) {
+    Scene sc;
+    sc.background = {0, 0, 0};
+    sc.has_light = false;
+    sc.use_env = false;
+    sc.has_sun = true;
+    sc.sun_dir = normalize(Vec3(0, -1, 0));   // 从正上方垂直入射
+    sc.sun_radiance = {1, 1, 1};
+    sc.vol.enabled = true;
+    sc.vol.y1 = 0.0;
+    sc.vol.y0 = -d;
+    sc.vol.sigma_a = sa;
+    sc.vol.sigma_s = ss;
+    sc.vol.g = g;
+    sc.vol.ior = ior;
+    if (!blobs.empty()) { sc.vol.blobs = parse_blobs(blobs); sc.vol.heterogeneous = true; }
+    return sc;
+}
+
+// ---------- 场景 7：Cornell + 雾（v0.5）——体积路径追踪演示（均匀雾；--vol-blob 可加密度团块）----------
+inline Scene build_fog(double sa = 0.002, double ss = 0.035, double g = 0.65) {
+    Scene sc = build_cornell();
+    sc.vol.enabled = true;
+    sc.vol.box_limited = true;                 // 雾限定在 Cornell 房间内部，不遮挡相机
+    sc.vol.x0 = -1.0; sc.vol.x1 = 1.0;
+    sc.vol.z0 = -2.0; sc.vol.z1 = 0.0;
+    sc.vol.y0 = 0.0;
+    sc.vol.y1 = 1.88;
+    sc.vol.sigma_a = sa;
+    sc.vol.sigma_s = ss;
+    sc.vol.g = g;
+    sc.vol.ior = 1.0;
     return sc;
 }

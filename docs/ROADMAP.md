@@ -45,7 +45,19 @@
 - [ ] 梯度校验脚本（`torch.autograd.gradcheck`）
 - 验收：`train_shape.py` 平均顶点误差随训练下降
 
-## v0.5 — 接到工业检测（OTRC）
+## v0.5 — 体积路径追踪（参与介质）与 MCML 基准验证（2026-12-28）
+
+- [x] path-tracing：参与介质 `VolMedium`（平板 / 长方体 `box_limited`、密度团块）、Henyey–Greenstein 相函数与采样、Fresnel 边界（进入 / 出射折射与全反射）
+- [x] path-tracing：体积路径追踪 `trace_vol`——analog 自由程采样、delta tracking（异质介质虚碰撞）、ratio tracking 透过率、体积 NEE（太阳 / 面光源 / HDR + MIS）、表面 NEE 乘透过率
+- [x] path-tracing：`slab` 验证平板场景（`--no-sun --bg 1 --cam-angle --stats`）与 `fog` 场景（Cornell + 雾，`--vol-blob` 非均匀雾）
+- [x] path-tracing：`--probe` MCML 风格光子包探针（权重法，Rsp/Rd/Tt/A + 角度分布 CSV），与渲染器两条独立估计器交叉验证
+- [x] 验收：`scripts/validate_volume.sh` + `results/v05_validation_summary.csv`——探针 slab_matched Rd/Tt 0.09727/0.66105（van de Hulst 0.09739/0.66096），semi_inf n=1.5 Rsp+Rd 0.25995（Giovanelli 0.2600）；渲染器 1−A 0.75830（0.75849）、白炉 1.0002、太阳 0°/30°/60° 角度分布与探针一致（`path-tracing/README.md` §3.9、§4.6）
+- [ ] 多层介质（分层组织 tissue3 / skin2）；体积模式下的光迹追踪（god rays）
+- [ ] 完整 BDPT（顶点连接 + MIS 权重）或光子映射（处理「相机直接看到 delta 顶点」类残余火萤）
+- [ ] 光源类型扩展：球形面光源
+- [ ] 纹理 / 法线贴图
+
+## v0.6 — 接到工业检测（OTRC）
 
 - [ ] 在 XYZ-IBD / BOP-Industrial 真实数据上做位姿精修：粗位姿（检测器输出）→ 可微渲染精修
 - [ ] 与 3DGS 新视角合成 / CAD 轮廓带微调（距离变换版）做对比

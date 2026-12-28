@@ -1,0 +1,37 @@
+== v0.5 validation: threads=80 photons=10000000 spp=4096 ==
+-- probe: slab_matched (layer) --
+probe sampler=layer photons=10000000 threads=80 n_mu=100 time=0.95s
+  Rsp=0.00000 Rd=0.09727±0.00007 Tt=0.66104±0.00010 A=0.24168±0.00006 lost=0.000000 balance=1.00000
+  wrote results/v05_probe_slab_matched_{probe_summary,probe_mu}.csv
+-- probe: slab_matched (delta) --
+probe sampler=delta photons=10000000 threads=80 n_mu=100 time=1.29s
+  Rsp=0.00000 Rd=0.09734±0.00007 Tt=0.66108±0.00010 A=0.24158±0.00006 lost=0.000000 balance=1.00000
+  wrote results/v05_probe_slab_matched_delta_{probe_summary,probe_mu}.csv
+-- probe: semi_inf n=1.5 (layer) --
+probe sampler=layer photons=10000000 threads=80 n_mu=50 time=13.52s
+  Rsp=0.04000 Rd=0.21995±0.00009 Tt=0.00000±0.00000 A=0.74005±0.00009 lost=0.000078 balance=1.00008
+  wrote results/v05_probe_semi_inf_{probe_summary,probe_mu}.csv
+-- probe: semi_inf n=1.5 (delta) --
+probe sampler=delta photons=10000000 threads=80 n_mu=50 time=16.19s
+  Rsp=0.04000 Rd=0.21988±0.00009 Tt=0.00000±0.00000 A=0.74012±0.00009 lost=0.000078 balance=1.00008
+  wrote results/v05_probe_semi_inf_delta_{probe_summary,probe_mu}.csv
+-- probe: heterogeneous blob (delta) --
+probe sampler=delta photons=10000000 threads=80 n_mu=50 time=5.00s
+  Rsp=0.00000 Rd=0.21450±0.00008 Tt=0.18867±0.00007 A=0.59683±0.00006 lost=0.000000 balance=1.00000
+  wrote results/v05_probe_blob_{probe_summary,probe_mu}.csv
+-- renderer: bg=1 matched slab (expect 1-A = 0.75838) --
+stats center_linear R=0.758303 G=0.758303 B=0.758303 (R se=0.000215, pixels=1200)
+scene=slab 160x120 spp=4096 (64x64) max_depth=200 clamp=10.0 mis=1 lt=0 env=none vol=homog aperture=0.000 exposure=1.00 tonemap=aces threads=80 time=7.90s -> results/v05_render_bg1_matched.ppm
+-- renderer: bg=1 semi_inf n=1.5 (expect Rsp+Rd = 0.2601) --
+stats center_linear R=0.260134 G=0.260134 B=0.260134 (R se=0.000227, pixels=1200)
+scene=slab 160x120 spp=4096 (64x64) max_depth=200 clamp=10.0 mis=1 lt=0 env=none vol=homog aperture=0.000 exposure=1.00 tonemap=aces threads=80 time=15.65s -> results/v05_render_bg1_semi_inf.ppm
+-- renderer: bg=1 white furnace (expect 1.0) --
+stats center_linear R=1.000205 G=1.000205 B=1.000205 (R se=0.000125, pixels=1200)
+scene=slab 160x120 spp=4096 (64x64) max_depth=200 clamp=10.0 mis=1 lt=0 env=none vol=homog aperture=0.000 exposure=1.00 tonemap=aces threads=80 time=10.00s -> results/v05_render_bg1_furnace.ppm
+-- renderer: sun angular test (0/30/60 deg) --
+stats center_linear R=0.019607 G=0.019607 B=0.019607 (R se=0.000040, pixels=1200)
+scene=slab 160x120 spp=4096 (64x64) max_depth=200 clamp=10.0 mis=1 lt=0 env=none vol=homog aperture=0.000 exposure=1.00 tonemap=aces threads=80 time=8.76s -> results/v05_render_sun_0.ppm
+stats center_linear R=0.023825 G=0.023825 B=0.023825 (R se=0.000045, pixels=1200)
+scene=slab 160x120 spp=4096 (64x64) max_depth=200 clamp=10.0 mis=1 lt=0 env=none vol=homog aperture=0.000 exposure=1.00 tonemap=aces threads=80 time=11.88s -> results/v05_render_sun_30.ppm
+stats center_linear R=0.038004 G=0.038004 B=0.038004 (R se=0.000053, pixels=1200)
+scene=slab 160x120 spp=4096 (64x64) max_depth=200 clamp=10.0 mis=1 lt=0 env=none vol=homog aperture=0.000 exposure=1.00 tonemap=aces threads=80 time=12.69s -> results/v05_render_sun_60.ppm

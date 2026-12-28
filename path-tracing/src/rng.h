@@ -13,6 +13,8 @@ inline double rand01() {
     return d(rng());
 }
 inline double rand_range(double a, double b) { return a + (b - a) * rand01(); }
+// v0.5：给当前线程的 RNG 设种子（探针模式按线程可复现）
+inline void seed_rng(uint64_t s) { rng().seed(s); }
 // 均匀分布在单位球面上
 inline Vec3 random_unit_vector() {
     double z = rand_range(-1.0, 1.0);

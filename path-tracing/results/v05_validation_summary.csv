@@ -1,0 +1,35 @@
+test,quantity,method,value,se,reference,reference_source,diff,rel_error
+slab_matched,Rd,probe layer,0.097271,0.000074,0.097390,van de Hulst 1980,-0.000119,-0.001222
+slab_matched,Tt,probe layer,0.661045,0.000104,0.660960,van de Hulst 1980,0.000085,0.000129
+slab_matched,Rd,probe layer,0.097271,0.000074,0.097182,MCML 1.0 code,0.000089,0.000916
+slab_matched,Tt,probe layer,0.661045,0.000104,0.661307,MCML 1.0 code,-0.000262,-0.000396
+slab_matched,A,probe layer,0.241684,0.000059,0.241511,MCML 1.0 code,0.000173,0.000716
+slab_matched,Rsp+Rd+Tt+A,probe layer,1.000000,0.000000,1.000000,energy conservation,0.000000,0.000000
+slab_matched,Rd,probe delta,0.097339,0.000074,0.097390,van de Hulst 1980,-0.000051,-0.000524
+slab_matched,Tt,probe delta,0.661084,0.000104,0.660960,van de Hulst 1980,0.000124,0.000188
+slab_matched,Rd,probe delta,0.097339,0.000074,0.097182,MCML 1.0 code,0.000157,0.001616
+slab_matched,Tt,probe delta,0.661084,0.000104,0.661307,MCML 1.0 code,-0.000223,-0.000337
+slab_matched,A,probe delta,0.241577,0.000059,0.241511,MCML 1.0 code,0.000066,0.000273
+slab_matched,Rsp+Rd+Tt+A,probe delta,1.000000,0.000000,1.000000,energy conservation,0.000000,0.000000
+semi_inf,Rsp+Rd,probe layer,0.259954,0.000088,0.260000,Giovanelli 1955,-0.000046,-0.000177
+semi_inf,Rsp+Rd,probe layer,0.259954,0.000088,0.259070,MCML 1995 Table 6.2,0.000884,0.003412
+semi_inf,Rsp+Rd,probe layer,0.259954,0.000088,0.260790,Prahl 1989,-0.000836,-0.003206
+semi_inf,Rsp+Rd,probe layer,0.259954,0.000088,0.259690,GEANT4/GAMOS 2013,0.000264,0.001017
+semi_inf,Rd (diffuse),probe layer,0.219954,0.000088,0.220104,MCML 1.0 code,-0.000150,-0.000681
+semi_inf,Rsp+Rd+Tt+A,probe layer,1.000078,0.000000,1.000000,energy conservation,0.000078,0.000078
+semi_inf,Rsp+Rd,probe delta,0.259884,0.000088,0.260000,Giovanelli 1955,-0.000116,-0.000446
+semi_inf,Rsp+Rd,probe delta,0.259884,0.000088,0.259070,MCML 1995 Table 6.2,0.000814,0.003142
+semi_inf,Rsp+Rd,probe delta,0.259884,0.000088,0.260790,Prahl 1989,-0.000906,-0.003474
+semi_inf,Rsp+Rd,probe delta,0.259884,0.000088,0.259690,GEANT4/GAMOS 2013,0.000194,0.000747
+semi_inf,Rd (diffuse),probe delta,0.219884,0.000088,0.220104,MCML 1.0 code,-0.000220,-0.001000
+semi_inf,Rsp+Rd+Tt+A,probe delta,1.000078,0.000000,1.000000,energy conservation,0.000078,0.000078
+hetero_blob,Rsp+Rd+Tt+A,probe delta,1.000000,0.000000,1.000000,energy conservation,0.000000,0.000000
+matched,radiance (bg=1),renderer,0.758303,0.000215,0.758489,1 - A (MCML 1.0 code A=0.241511),-0.000186,-0.000245
+semi_inf,radiance (bg=1),renderer,0.260134,0.000227,0.260104,Rsp+Rd (MCML 1.0 code),0.000030,0.000115
+furnace,radiance (bg=1),renderer,1.000205,0.000125,1.000000,white furnace (σa=0),0.000205,0.000205
+sun_angular,"L_r(θ=0°, μ=1.000)",renderer,0.019607,0.000040,0.019727,probe layer L_r(μ) (interp),-0.000120,-0.006094
+sun_angular,"L_r(θ=0°, μ=1.000)",renderer,0.019607,0.000040,0.019724,probe delta L_r(μ) (interp),-0.000117,-0.005909
+sun_angular,"L_r(θ=30°, μ=0.866)",renderer,0.023825,0.000045,0.023779,probe layer L_r(μ) (interp),0.000046,0.001956
+sun_angular,"L_r(θ=30°, μ=0.866)",renderer,0.023825,0.000045,0.023722,probe delta L_r(μ) (interp),0.000103,0.004341
+sun_angular,"L_r(θ=60°, μ=0.500)",renderer,0.038004,0.000053,0.038153,probe layer L_r(μ) (interp),-0.000149,-0.003893
+sun_angular,"L_r(θ=60°, μ=0.500)",renderer,0.038004,0.000053,0.037543,probe delta L_r(μ) (interp),0.000461,0.012279

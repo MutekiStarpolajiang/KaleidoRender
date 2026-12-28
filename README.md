@@ -10,14 +10,14 @@
 
 一个用于学习图形学渲染管线的实验仓库：不用任何渲染库，从零实现
 ① **Whitted 光线追踪**（BVH / 软阴影 / 反射折射）、
-② **Monte Carlo 路径追踪渲染器**（MIS / GGX 微表面 + Kulla–Conty 多次散射补偿 / HDR 环境贴图重要性采样 / 景深 / ACES / PT + 光迹追踪分区式 BDPT）、
+② **Monte Carlo 路径追踪渲染器**（MIS / GGX 微表面 + Kulla–Conty 多次散射补偿 / HDR 环境贴图重要性采样 / 景深 / ACES / PT + 光迹追踪分区式 BDPT / 参与介质体积路径追踪 + MCML 基准验证）、
 ③ **可微软光栅化**（6-DoF 位姿优化 / 顶点形状优化），
 并把可微渲染接到工业检测（CAD 轮廓对齐、6D 位姿）上。
 
 | 项目 | 核心内容 | 语言 | 运行环境 | 代表结果 |
 |---|---|---|---|---|
 | [`ray-tracing/`](ray-tracing) | Whitted 光线追踪、BVH、圆盘面光源软阴影、Lambert/Phong/金属/玻璃 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，16 spp，< 1 s |
-| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质 + Kulla–Conty 多次散射、HDR 环境贴图 + 亮度重要性采样、薄透镜景深、俄罗斯轮盘、ACES、PT + 光迹追踪分区式 BDPT（焦散） | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1–3.5 分钟 |
+| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质 + Kulla–Conty 多次散射、HDR 环境贴图 + 亮度重要性采样、薄透镜景深、俄罗斯轮盘、ACES、PT + 光迹追踪分区式 BDPT（焦散）、体积路径追踪（HG 相函数 / delta tracking / ratio tracking / Fresnel 边界）+ MCML 探针验证 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1–3.5 分钟 |
 | [`differentiable-rendering/`](differentiable-rendering) | 可微软光栅化、软轮廓 IoU、位姿/形状优化 | Python + PyTorch | `pip install torch matplotlib numpy` | 128×128，500 步，~25 s（GPU） |
 
 ## 效果展示
@@ -37,6 +37,14 @@
 | path-tracing：焦散场景（PT + 光迹追踪，v0.4） | 只显示光迹追踪的焦散贡献（`--lt-only`） |
 |---|---|
 | ![caustic](path-tracing/results/caustic.png) | ![caustic_ltonly](path-tracing/results/caustic_ltonly.png) |
+
+| path-tracing：Cornell + 均匀雾（体积路径追踪，v0.5） | 非均匀雾（`--vol-blob`，delta tracking） |
+|---|---|
+| ![fog](path-tracing/results/fog.png) | ![fog_blobs](path-tracing/results/fog_blobs.png) |
+
+| v0.5 角度分布交叉验证：探针（权重法）vs 渲染器（太阳 0°/30°/60°） |
+|---|
+| ![v05_angular](path-tracing/results/v05_angular.png) |
 
 | 焦散噪声：`--no-lt`（256 spp，`--clamp 0`） | 焦散噪声：PT+LT（同 spp、同 clamp） |
 |---|---|
@@ -82,8 +90,10 @@
 - [x] 色调映射：ACES filmic（默认）/ Reinhard
 - [x] 场景：Cornell box、工作室（棋盘格地面 + CAD 网格 + 三球）、材质展台 showcase、日落 sunset（HDR 环境光，无面光源）、焦散 caustic（45° 小镜面 + 玻璃球 + 顶灯）
 - [x] **分区式双向路径追踪（PT + 光迹追踪 light tracing，v0.4）**：焦散路径（漫反射 → 镜面/玻璃 → 光源）由光源侧子路径采样、非 delta 顶点连到针孔相机（tent splat 滤波）；`--no-lt` / `--lt-only`；解析对照 0.3187 vs 0.3186，方差比 镜面焦散斑 59× / 玻璃焦散环 1320×
+- [x] **体积路径追踪（v0.5）**：参与介质平板 / 长方体（`--scene slab|fog`）、Henyey–Greenstein 相函数、delta tracking（异质密度团块 `--vol-blob`）、ratio tracking 透过率、体积 NEE（太阳 / 面光源 / HDR + MIS）、Fresnel 边界（进入 / 出射折射与全反射）；`--vol-delta` 对照
+- [x] **MCML 基准验证（v0.5）**：`--probe` 权重法光子包探针 + 渲染器背景=1 / 白炉 / 太阳角度测试；slab_matched Rd/Tt 0.09727/0.66105（van de Hulst 0.09739/0.66096），semi_inf n=1.5 Rsp+Rd 0.25995（Giovanelli 0.2600），渲染器 1−A 0.75830（0.75849）、白炉 1.0002、角度分布一致（`scripts/validate_volume.sh`）
+- [ ] 多层介质（分层组织 tissue3 / skin2）；体积模式下的光迹追踪（god rays）
 - [ ] 完整 BDPT（顶点连接 + MIS 权重）/ 光子映射（消残余火萤）
-- [ ] 体积介质（参与介质 + 相函数）
 - [ ] 光谱渲染
 
 ### differentiable-rendering — 可微软光栅化
@@ -140,6 +150,8 @@ cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 showcase
 ./build/pt --scene showcase --aperture 0.14 --focus 5.65 --width 800 --height 600 --spp 400 --out /tmp/dof.ppm
 ./build/pt --scene sunset --width 400 --height 300 --spp 100 --out /tmp/sun.ppm   # 日落 HDR 环境光
 ./build/pt --scene caustic --width 400 --height 300 --spp 64 --out /tmp/c.ppm     # 焦散（PT + 光迹追踪）；--no-lt / --lt-only 对照
+./build/pt --scene fog --width 400 --height 300 --spp 64 --max-depth 24 --out /tmp/fog.ppm   # v0.5 体积路径追踪（Cornell + 雾）
+bash scripts/validate_volume.sh   # v0.5 物理验证套件（探针 + 渲染器 bg=1 / 白炉 / 太阳角度）
 
 # 3) differentiable-rendering（PyTorch）
 cd differentiable-rendering && bash scripts/run_demo.sh   # 位姿优化 + 形状优化（GPU 约 1 分钟）
@@ -164,8 +176,10 @@ cd differentiable-rendering && bash scripts/run_demo.sh   # 位姿优化 + 形�
 ## 参考
 
 - Peter Shirley, *Ray Tracing in One Weekend* 系列
-- *Physically Based Rendering: From Theory to Implementation*（PBRT，含第 16 章双向光传输）
+- *Physically Based Rendering: From Theory to Implementation*（PBRT，含第 11 章体积渲染、第 16 章双向光传输）
 - Eric Veach, *Robust Monte Carlo Methods for Light Transport Simulation*（MIS 与双向路径追踪）
+- Lihong Wang, Steven Jacques, Liqiong Zheng, *MCML — Monte Carlo modeling of light transport in multi-layered tissues*, CMPB 47 (1995)（v0.5 体积验证基准）
+- Jan Novák et al., *Monte Carlo Methods for Volumetric Light Transport Simulation*, Eurographics STAR 2018（delta tracking / ratio tracking）
 - Kevin Beason, *smallpt*
 - Liu et al., *Soft Rasterizer: A Differentiable Renderer for Image-based 3D Reasoning*, ICCV 2019
 - Laine et al., *Modular Primitives for High-Performance Differentiable Rendering*（nvdiffrast）, 2020

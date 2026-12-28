@@ -1,11 +1,41 @@
-# path-tracing — Monte Carlo 路径追踪渲染器（v0.4）
+# path-tracing — Monte Carlo 路径追踪渲染器（v0.5）
 
 - 路径：`path-tracing/`（C++17 + OpenMP，无第三方依赖，`g++` 直接编译）
 - 定位：从 Whitted 光线追踪升级到**物理正确的全局光照**，并逐步长成一个完整离线渲染器：
   **MIS 多重重要性采样、GGX 微表面材质（metallic-roughness + Kulla–Conty 多次散射补偿）、
   HDR 环境贴图 + 亮度重要性采样、程序化环境光、薄透镜景深、ACES 色调映射、
-  PT + 光迹追踪（light tracing）分区式双向路径追踪（焦散）**
-- 状态：v0.4 已编译并渲染 800×600 / 2025 spp 示例（AutoDL 80 线程，caustic 约 3 分钟）
+  PT + 光迹追踪（light tracing）分区式双向路径追踪（焦散）、
+  参与介质体积路径追踪（Henyey–Greenstein 相函数、delta tracking / ratio tracking、Fresnel 边界）**
+- 状态：v0.5 已编译并通过全部物理验证（探针与 MCML 基准、渲染器背景=1 / 白炉 / 太阳角度测试），
+  AutoDL 80 线程渲染 800×600 / 2025 spp 示例
+
+![fog](results/fog.png)
+
+Cornell + 雾 `fog`（v0.5，800×600，2025 spp，体积路径追踪）：顶灯在雾中形成光晕、墙面和球体被雾柔化。
+雾限定在房间内部（`box_limited`），相机不在介质里。
+
+| 均匀雾（默认 σa=0.002, σs=0.035, g=0.65） | 非均匀雾（`--vol-blob` 两个密度团块，delta tracking） |
+|---|---|
+| ![fog](results/fog.png) | ![fog_blobs](results/fog_blobs.png) |
+
+v0.5 物理验证（与 tissue-optics-mc / MCML 同一套基准，详见 §4.6）：
+
+| 测试 | 本渲染器 | 参考 |
+|---|---|---|
+| 探针 slab_matched（n=1, μa=10, μs=90, g=0.75, d=0.02）Rd / Tt | 0.09727±0.00007 / 0.66105±0.00010 | 0.09739 / 0.66096（van de Hulst 1980） |
+| 探针 slab_matched（delta tracking）Rd / Tt | 0.09734±0.00007 / 0.66108±0.00010 | 同上 |
+| 探针 semi_inf（n=1.5, g=0）Rsp+Rd / Rd | 0.25995±0.00009 / 0.21995±0.00009 | 0.2600（Giovanelli 1955）/ 0.22010（MCML 1.0 代码） |
+| 探针异质密度团块（delta tracking）能量守恒 Rsp+Rd+Tt+A | 1.000000 | 1 |
+| 渲染器 背景=1 matched 平板 → 1−A | 0.75830±0.00022 | 0.75849（MCML 1.0 代码 A=0.241511） |
+| 渲染器 背景=1 semi_inf n=1.5 → Rsp+Rd | 0.26013±0.00023 | 0.26010（MCML 1.0 代码） |
+| 渲染器 白炉（σa=0） | 1.00021±0.00013 | 1 |
+| 渲染器 太阳入射 0°/30°/60° 的 L_r 对照探针角度分布 | 0.01961 / 0.02383 / 0.03800 | 0.01973 / 0.02378 / 0.03815（探针直方图） |
+
+![v05_angular](results/v05_angular.png)
+
+角度分布交叉验证：探针（MCML 权重法 layer / delta tracking）与渲染器（太阳入射，0°/30°/60°）两条独立估计器一致。
+
+其余场景（v0.4）：焦散场景 `caustic`（PT + 光迹追踪分区式 BDPT）。
 
 ![caustic](results/caustic.png)
 
@@ -49,15 +79,21 @@ path-tracing/
     hittable.h  球 / 平面 / 四边形面片 / 三角形网格（OBJ + BVH）、材质结构
     bsdf.h      GGX 微表面 BSDF（D / G1 / Schlick Fresnel / 半向量采样）、Kulla–Conty 多次散射补偿、Lambert、MIS 权重
     envmap.h    v0.3：Radiance .hdr（RGBE + RLE）加载、经纬映射、二维亮度 CDF 重要性采样
+    volume.h    v0.5：Henyey–Greenstein 相函数、Fresnel 边界、VolMedium（平板 / 长方体介质 + 密度团块）、
+                delta tracking 与 ratio tracking 所需的 σt(p) / σt_max
+    probe.h     v0.5：MCML 风格光子包探针（权重法，独立估计器，直接对照 tissue-optics-mc 基准）
     scene.h     相机（薄透镜景深）、面积光源、环境光、MIS 路径追踪积分器、
-                光迹追踪（光源子路径 + 相机连接 + tent splat 滤波）、五个场景
-    main.cpp    CLI、分层采样、光迹缓冲、火萤钳制、曝光与 ACES/Reinhard 色调映射、PPM 输出
+                光迹追踪（光源子路径 + 相机连接 + tent splat 滤波）、
+                v0.5：体积路径追踪 trace_vol（HG 相函数、delta tracking、体积 NEE + 透过率）、七个场景
+    main.cpp    CLI、分层采样、光迹缓冲、火萤钳制、曝光与 ACES/Reinhard 色调映射、PPM 输出、探针模式
   scripts/
     build.sh           编译（g++ -O3 -std=c++17 -fopenmp）
     make_env_hdr.py    生成程序化日落 HDR 环境贴图（numpy，RGBE + RLE 写出）
-    render_examples.sh 编译 + 渲染全部示例（showcase / DOF / cornell / studio / MIS 对比 / sunset / 环境采样对比 / caustic 焦散对比）
+    render_examples.sh 编译 + 渲染全部示例（showcase / DOF / cornell / studio / MIS 对比 / sunset / 环境采样对比 / caustic 焦散对比 / fog 雾）
+    validate_volume.sh v0.5 物理验证套件（探针 + 渲染器 bg=1 / 白炉 / 太阳角度测试）
+    analyze_volume.py  汇总验证结果（v05_validation_summary.csv）并画角度分布图
     ppm_to_png.py      PPM→PNG（需要 Pillow）
-  results/             渲染结果（.png）
+  results/             渲染结果（.png）与验证数据（v05_*）
   build/pt             可执行文件
 ../assets/sky_sunset.hdr   日落天空 HDR（1024×512，太阳峰值亮度 400）
 ```
@@ -77,18 +113,32 @@ bash scripts/render_examples.sh     # 编译 + 渲染全部示例（80 线程约
 ./build/pt --scene showcase --width 800 --height 600 --spp 400 --aperture 0.14 --focus 5.65 --out /tmp/dof.ppm
 python3 scripts/ppm_to_png.py /tmp/s.ppm /tmp/s.png
 
+# v0.5：雾场景 / 非均匀雾 / 探针 / 物理验证
+./build/pt --scene fog --width 800 --height 600 --spp 2025 --max-depth 24 --out results/fog.ppm
+./build/pt --scene fog --width 800 --height 600 --spp 2025 --max-depth 24 \
+  --vol-blob "0.0,1.15,-1.0,0.55,30; 0.55,0.45,-0.45,0.40,12" --out results/fog_blobs.ppm
+./build/pt --probe --slab-d 0.02 --sigma-a 10 --sigma-s 90 --g 0.75 --ior 1.0 --photons 10000000 --out results/v05_probe_slab_matched
+bash scripts/validate_volume.sh    # 全部验证（约 2 分钟，80 线程）
+
 # 重新生成 HDR 环境贴图（可选）
 python3 scripts/make_env_hdr.py ../assets/sky_sunset.hdr
 ```
 
 | 参数 | 说明 |
 |---|---|
-| `--scene cornell\|studio\|showcase\|sunset\|caustic` | 场景（showcase：GGX 展台 + 程序化天空 + 面光源；sunset：同一展台 + 日落 HDR 环境光，无面光源；caustic：镜面焦散 + 玻璃球焦散） |
+| `--scene cornell\|studio\|showcase\|sunset\|caustic\|slab\|fog` | 场景（showcase：GGX 展台 + 程序化天空 + 面光源；sunset：同一展台 + 日落 HDR 环境光，无面光源；caustic：镜面焦散 + 玻璃球焦散；v0.5：slab 体积验证平板，fog Cornell + 雾） |
 | `--mesh <obj>` | studio 场景的 OBJ 网格（默认 `../assets/wrench_lowpoly.obj`） |
 | `--env <hdr>` | 指定 Radiance `.hdr` 环境贴图（sunset 默认 `../assets/sky_sunset.hdr`；其它场景会用它替代背景） |
 | `--env-uniform` | 环境光按均匀球面采样（对比重要性采样用，仍做 MIS） |
 | `--no-lt` | v0.4：关闭光迹追踪（纯 PT，焦散路径由 BSDF 采样估计，用于对比） |
 | `--lt-only` | v0.4：只输出光迹追踪的焦散贡献（调试 / 可视化） |
+| `--probe` | v0.5：MCML 风格光子包探针模式（不渲染图像，输出 Rsp/Rd/Tt/A 与角度分布 CSV） |
+| `--slab-d` `--sigma-a` `--sigma-s` `--g` `--ior` | v0.5：平板厚度（cm）、吸收 / 散射系数、HG 各向异性、折射率（slab 场景与探针共用） |
+| `--vol-blob "x,y,z,r,boost;..."` | v0.5：在介质里加密度团块 `ρ(p) = 1 + boost·(1−|p−c|²/r²)²`（自动启用 delta tracking） |
+| `--vol-delta` | v0.5：即使均匀介质也强制走 delta tracking 采样（对照用） |
+| `--no-sun` `--bg <v>` `--cam-angle <deg>` | v0.5：slab 场景关闭方向光、设置背景亮度、相机天顶角 |
+| `--stats` | v0.5：打印中心 1/4 区域的平均线性辐射亮度（未曝光，带标准误） |
+| `--photons` `--n-mu` | v0.5：探针光子数与角度分布 bin 数 |
 | `--width` `--height` `--spp` | 分辨率与每像素采样数（自动取 n×n 分层） |
 | `--max-depth` | 最大弹射深度，默认 8 |
 | `--clamp` | 单样本亮度上限，默认 10，`0` 关闭（只作用于 PT 样本，见 §5 火萤） |
@@ -226,6 +276,49 @@ contribution = beta · f_r·cos(n, wi) · w_conn        （wi 指向相机，可
 - 代价：caustic 场景 800×600 / 2025 spp，`--no-lt` 118 s → PT+LT 187 s（1.58×）。
 - 景深（`--aperture > 0`）时相机连接不成立，自动关闭光迹追踪；没有可采样光源时同样关闭。
 
+### 3.9 体积路径追踪（v0.5）
+
+动机：真实感场景里的雾、烟、皮肤 / 组织都是**参与介质**；同时 tissue-optics-mc 的 MCML 基准
+（`slab_matched`、`semi_inf_mismatch`）给了现成的物理对照。v0.5 在同一个渲染器里实现体积路径追踪，
+并用**同一套介质代码**写了一个 MCML 风格探针做交叉验证（§4.6）。
+
+**介质模型（`volume.h`）**
+
+- `VolMedium`：平板 y ∈ [y0, y1]，默认 x/z 方向无限（MCML 平板）；`box_limited` 时再限定 [x0,x1]×[z0,z1]
+  （fog 场景把雾限定在 Cornell 房间内部，侧面按 n=1 透射面处理，只有 y 面做 Fresnel）。
+- 系数：σt = σa + σs；密度场 `ρ(p) = 1 + Σ boost·(1 − |p−c|²/r²)²`（球内平滑衰减到 1），
+  `σa(p) = σa·ρ(p)`，`σs(p) = σs·ρ(p)`，`σt_max = σt·(1 + max boost)`。
+- **Henyey–Greenstein 相函数** `p(cosθ) = (1−g²) / (4π·(1+g²−2g·cosθ)^{3/2})`（∫p dω = 1，g=0 退化为各向同性）；
+  逆变换采样 `cosθ = (1+g² − s²)/(2g)`，`s = (1−g²)/(1−g+2gξ)`，方位角均匀，用 ONB 旋转到入射方向。
+- **Fresnel**：非偏振平均 `R = (Rs²+Rp²)/2`；`slab_refract_or_reflect` 按 R 采样反射（d.y 取反）或折射（Snell，
+  TIR 时 R=1）。与 tissue-optics-mc 的 `fresnel_reflectance` 相同。
+
+**体积路径追踪 `Scene::trace_vol`（analog 采样）**
+
+- 每轮先求射线与介质区域的交段 `[t0, t1] ∩ [0, t_surf]`（`slab_interval`，AABB 裁剪）。
+- **进入边界**（起点在介质外且有交段）：在 t0 处做 Fresnel 反射 / 折射事件（ior=1 时为恒等；n=1.5 时垂直入射
+  约 4% 镜面反射，正是 MCML 的 Rsp）。
+- **段内碰撞**：均匀介质按 `s = −ln(1−ξ)/σt` 采样自由程；异质介质用 **delta tracking**（Woodcock）：
+  `s = −ln(1−ξ)/σt_max`，以概率 `1 − σt(p)/σt_max` 判定为虚碰撞并继续前进，真实碰撞处权重不变。
+- **碰撞处**：以概率 `σa(p)/σt(p)` 吸收（终止）；否则按 HG 相函数采样新方向（按相函数精确采样，权重不变），
+  并做 NEE：方向光（太阳，delta 光源，贡献 `hg_phase(ω·ω_l)·T`，无 MIS）、面积光 / HDR 环境
+  （`pdf_light` 与 `hg_phase` 用平衡启发式 MIS），`T` 为碰撞点到光源的透过率。
+- **透过率**：均匀介质解析 `exp(−σt·L)`；异质介质用 **ratio tracking** `T *= 1 − σt(p)/σt_max`
+  （`transmittance()`，碰撞点 NEE 与表面 NEE 共用）。
+- **出射边界**：t1 < t_surf 时在 t1 处 Fresnel 反射（留在介质内，权重 ×R，等价于 splitting）或折射逸出；
+  折射逸出后光线继续（穿过空气或命中表面）。
+- **表面交互**与 v0.4 相同（NEE + BSDF 采样 + MIS + 俄罗斯轮盘）；区别是表面 NEE 连到光源的线段乘 `T`，
+  太阳 NEE 同样乘 `T`。介质模式下光迹追踪（LT）自动关闭。
+
+**探针 `probe.h`（独立估计器）**
+
+MCML 权重法：光子包从顶面 (0,0,0) 垂直向下入射，初始权重 `w = 1 − Rsp`；按 σt 采样自由程
+（`--vol-delta` 或异质介质时按 σt_max + 虚碰撞）；碰撞处 `dw = w·σa/σt` 计入吸收、`w −= dw`，HG 采样方向；
+到达边界按 Fresnel **splitting**：`w_esc = w(1−R)` 计入 Rd / Tt（出射角 cosθ 记入 n_mu 个 bin），`w ← w·R` 反射回介质；
+`w ≤ 1e-4` 时俄罗斯轮盘（1/10 存活、权重 ×10）。输出 `Rsp, Rd, Tt, A, lost, balance` 和每 μ bin 的
+`dR/dΩ`（`L_r(μ) = (dR/dΩ)/μ`）。探针与渲染器共用 `volume.h` 的相函数 / Fresnel / 密度场，
+但估计器完全独立（权重法 + 边界 splitting vs analog 路径追踪 + NEE）——两者的交叉验证见 §4.6。
+
 ## 4. 验证
 
 ### 4.1 BSDF 白炉测试（采样估计 vs 均匀半球积分）
@@ -351,7 +444,105 @@ RMS = rms((A − B)/√2)，线性亮度：
 | cornell（v0.4 重渲染） | 79 s | 与 v0.3 结果平均绝对差 1.7/255，火萤更少 |
 | studio_wrench（v0.4 重渲染） | 88 s | 与 v0.3 结果平均绝对差 0.5/255 |
 
+### 4.6 体积路径追踪验证（v0.5）
+
+脚本：`bash scripts/validate_volume.sh`（探针每次 1000 万光子；渲染器 160×120 / 4096 spp / max-depth 200），
+汇总数据在 `results/v05_validation_summary.csv` 与 `results/v05_validate.log`。基准与 tissue-optics-mc 完全相同
+（该项目的 MCML 1.0 官方代码对照见其 `reference/mcml_official/`）。
+
+#### 4.6.1 探针 vs MCML 基准（权重法）
+
+| 测试 | 采样器 | 量 | 本探针 | 参考 | 相对误差 |
+|---|---|---|---|---|---|
+| slab_matched（n=1, μa=10, μs=90, g=0.75, d=0.02） | layer | Rd | 0.097271±0.000074 | 0.097390（van de Hulst 1980） | −0.12% |
+| | layer | Tt | 0.661045±0.000104 | 0.660960（van de Hulst 1980） | +0.01% |
+| | layer | Rd / Tt / A | 0.097271 / 0.661045 / 0.241684 | 0.097182 / 0.661307 / 0.241511（MCML 1.0 代码） | +0.09% / −0.04% / +0.07% |
+| | delta | Rd / Tt / A | 0.097339 / 0.661084 / 0.241577 | 同上 | +0.16% / −0.03% / +0.03% |
+| semi_inf（n=1.5, μa=10, μs=90, g=0, d=0.5） | layer | Rsp+Rd | 0.259954±0.000088 | 0.260000（Giovanelli 1955） | −0.02% |
+| | layer | Rsp+Rd | 0.259954 | 0.259070（MCML 1995 表 6.2，含镜面）/ 0.260790（Prahl 1989）/ 0.259690（GEANT4） | +0.34% / −0.32% / +0.10% |
+| | layer | Rd（漫反射） | 0.219954±0.000088 | 0.220104（MCML 1.0 代码，Rsp=0.04） | −0.07% |
+| | delta | Rsp+Rd / Rd | 0.259884 / 0.219884 | 同上 | −0.04% / −0.10% |
+
+能量守恒 `Rsp+Rd+Tt+A = 1.000000`（layer / delta），semi_inf 为 `1.000078`（`lost` 来自俄罗斯轮盘截断，< 1e-4）。
+
+> **表 6.2 的口径**：手册 Table 6.2 的 0.25907 是**总反射率**（含镜面 0.04）；官方 MCML 1.0 代码输出
+> `Rsp=0.04, Rd=0.220104`（合计 0.260104），与 Giovanelli / Prahl / GEANT4 一致。本探针的 Rsp 用解析
+> `((n−1)/(n+1))² = 0.04`，Rd 与官方代码差 −0.07%。
+
+#### 4.6.2 渲染器：背景=1 平板测试（analog 路径追踪）
+
+把平板放在各向同性均匀辐射场 `L = 1`（`--bg 1 --no-sun`）中、相机从正上方观察：像素值 = 1 − A（有限厚），
+半无限 n=1.5 时 = Rsp + Rd，白炉（σa=0）= 1。每条路径的 NEE / 相函数采样 / 透过率全部经过。
+
+| 测试 | 渲染器（中心区域均值 ± SE） | 参考 | 相对误差 |
+|---|---|---|---|
+| matched 平板（n=1, σa=10, σs=90, g=0.75, d=0.02）→ 1−A | 0.758303 ± 0.000215 | 0.758489（1 − 0.241511，MCML 1.0 代码） | −0.02% |
+| semi_inf（n=1.5, σa=10, σs=90, g=0, d=0.5）→ Rsp+Rd | 0.260134 ± 0.000227 | 0.260104（0.04 + 0.220104） | +0.01% |
+| 白炉（σa=0, σs=90, g=0.75, d=0.02） | 1.000205 ± 0.000125 | 1 | +0.02% |
+
+#### 4.6.3 渲染器：太阳角度测试 vs 探针角度分布
+
+平板 slab_matched，太阳从正上方垂直入射（辐照度 1），相机分别在天顶角 0°/30°/60° 处测辐射亮度 `L_r(μ)`
+（`--stats` 取中心 1/4 区域；`L_r(μ) = (dR/dΩ)/μ`，探针直方图 100 个 μ bin，线性插值）：
+
+| 天顶角 | μ | 渲染器 L_r | 探针 layer L_r | 相对差 |
+|---|---|---|---|---|
+| 0° | 1.000 | 0.019607 ± 0.000040 | 0.019727 | −0.61% |
+| 30° | 0.866 | 0.023825 ± 0.000045 | 0.023779 | +0.20% |
+| 60° | 0.500 | 0.038004 ± 0.000053 | 0.038153 | −0.39% |
+
+偏差在探针直方图 0.01 的 bin 宽度内（L_r 在 μ→1 附近斜率最大，bin 平均与点值的差约 0.5%），
+两条独立估计器（权重法 splitting vs analog 路径追踪 + NEE）在整条角度分布上一致（`results/v05_angular.png`）。
+
+#### 4.6.4 异质介质（delta tracking + ratio tracking）
+
+- 探针：slab_matched 平板上叠一个密度团块 `(0, −0.01, 0, r=0.012, boost=6)`（团内 σt 最高 7×），
+  delta tracking 采样，能量守恒 `Rsp+Rd+Tt+A = 1.000000`。
+- 渲染器：`fog` 场景加两个团块 `(0, 1.15, −1.0, r=0.55, boost=30)`（顶灯下方的雾团）与
+  `(0.55, 0.45, −0.45, r=0.40, boost=12)`，碰撞用 delta tracking、NEE 透过率用 ratio tracking
+  （`results/fog_blobs.png`；团内 σt 最高 31× / 13×）。
+- 均匀介质下 `--vol-delta` 与解析采样结果一致（§4.6.1 的 delta 列）。
+
+#### 4.6.5 耗时（AutoDL，80 线程）
+
+| 运行 | 时间 |
+|---|---|
+| validate_volume.sh 全套（5 次 1000 万光子探针 + 6 次 160×120 / 4096 spp 渲染） | 约 1.5 分钟 |
+| fog 800×600 / 2025 spp（均匀雾，max-depth 24） | 139 s |
+| fog_blobs 800×600 / 2025 spp（非均匀雾，delta + ratio tracking） | 301 s |
+
 ## 5. 调试记录
+
+### v0.5
+
+1. **渲染器背景=1 测试：n=1.5 半无限平板只有 0.4094（≈匹配边界的 1−A），不是 0.2601**
+   第一版 `trace_vol` 只在介质内部做碰撞，射线从空气进入平板时直接进入介质（没有 Fresnel 反射 / 折射），
+   相当于把 n=1.5 的平板当成折射率匹配的平板。修复：加入**进入 / 出射边界事件**（`slab_refract_or_reflect`：
+   按 Fresnel 概率反射或折射；全反射 R=1），用严格内部判断 `strictly_inside(r.o)` 区分「从外到达边界」与
+   「在内部到达边界」，边界事件后起点沿新方向偏移 `veps = 1e-7` 避免数值上卡在边界。修复后 256 spp 为 0.2631，
+   4096 spp 为 0.2594–0.2598（期望 0.2601）。
+2. **雾场景 `lt=1`（体积模式下光迹追踪没关掉）**
+   `main.cpp` 里 `sc.use_lt = use_lt;` 在场景构造之后执行，把 `build_fog()` 之后的 `sc.use_lt = false` 覆盖回去了。
+   修复：把 `if (sc.vol.enabled) sc.use_lt = false;` 移到该赋值之后（`--aperture`、无光源的判断同样在之后）。
+3. **白炉 0.914 / matched 0.718（比参考低 8% / 5%）——max-depth 截断**
+   默认 `--max-depth 8` 把散射次数 > 8 的路径直接截断（白炉里 σs·d = 1.8，长路径不少）。这是测试设置问题：
+   体积验证统一用 `--max-depth 200`，白炉回到 1.0002、matched 回到 0.7583。也提醒：路径追踪的「无偏」依赖
+   足够大的深度上限或俄罗斯轮盘（本项目 RR 在 bounce ≥ 3 后开启）。
+4. **雾把整个画面蒙住（相机到房间的光程 3.4 m）**
+   最初 `VolMedium` 是 x/z 无限平板，相机在 z = 3.4 处、雾从 z = 0 一直延伸到相机，前方 3.4 m 的光程
+   （τ ≈ 1.07）把 Cornell box 整个洗白。修复：给 `VolMedium` 加 `box_limited`（x/z 也裁剪，AABB 六面），
+   fog 场景把雾限定在房间内部 [−1,1]×[0,1.88]×[−2,0]；侧面的 n=1 界面 `slab_refract_or_reflect` 自动退化为恒等。
+   同时把雾调薄到 σa=0.002、σs=0.035、g=0.65，光晕和对比度都保留。
+5. **误读 `--stats` 的标准误（把 5–12σ 的差异当成 bug）**
+   `R se` 是**均值**的标准误（像素间方差 / cnt），不是像素标准差；按均值 SE 重新比较后所有差异都在 ~1σ 内。
+6. **探针角度分布对比 0° 处差 0.6%**
+   探针直方图 bin 宽 0.01（μ ∈ [0.99, 1.0]，中心 0.995），而相机 0° 测的是 μ = 1.000 的点值；L_r(μ) 在 μ→1
+   斜率最大，bin 平均与点值差约 0.5%。属于离散化误差，不是估计器偏差（30°/60° 在 0.2%–0.4% 内）。
+7. **fog 场景整图几乎全黑（中心线性亮度 0.0016）**
+   给 `build_fog()` 加了参数默认值 σa=0.002 / σs=0.035 / g=0.65 后，`main.cpp` 仍把 CLI 变量的默认值
+   （σa=10、σs=90、g=0.75，供 slab 验证用）传给 `build_fog()` → 雾变成 σt=100/cm 的不透明墙。
+   修复：记录 `--sigma-a/--sigma-s/--g` 是否显式给出（`*_set` 标志），fog 场景只在显式给出时覆盖默认值；
+   修复后中心线性亮度 0.88。教训：CLI 默认值与场景默认值混用时，必须区分「用户指定」与「变量初值」。
 
 ### v0.4
 
@@ -432,6 +623,10 @@ RMS = rms((A − B)/√2)，线性亮度：
 - [ ] **方差定量测量**：选一块均匀区域（如后墙），画 std–spp 曲线，验证 1/√N 收敛。
 - [x] **分区式 BDPT**：把焦散路径（漫反射 → 镜面/玻璃 → 光源）交给光迹追踪，用解析场景验证相机连接归一化，
   并量化方差下降（§3.8、§4.5）。
+- [x] **体积路径追踪**：HG 相函数 + delta tracking + 体积 NEE / 透过率，用 MCML 基准（slab_matched / semi_inf）
+  验证探针与渲染器两条估计器（§3.9、§4.6）。
+- [ ] **体积模式下的光迹追踪 / 双向路径追踪**：目前介质场景关闭 LT（体积焦散，如雾中的光柱 / god rays 由 NEE 采样）
+- [ ] **多层介质**：tissue3 / skin2 这类分层组织（每层不同 n、σa、σs、g，层间 Fresnel 折射）
 - [ ] **进阶**：完整 BDPT（顶点连接 + 多重重要性权重）或光子映射；或加纹理 / 法线贴图。
 
 ## 7. 已知限制与下一步
@@ -442,9 +637,11 @@ RMS = rms((A − B)/√2)，线性亮度：
 - **splat 重建滤波**：tent 半径 2 像素，焦散边缘约有 1 像素模糊（归一化，无偏）
 - **光迹缓冲按线程分配** `W×H` 双精度缓冲：80 线程 × 800×600 约 0.9 GB，更大分辨率需要分块或原子累加
 - **电介质掠射角能量损失**：白色电介质 roughness 0.3 在 75° 为 0.946（导体已补偿，电介质未做）
-- **只支持一个矩形面积光**、无纹理 / 法线贴图、无球形光源 / 方向光
+- **只支持一个矩形面积光**、无纹理 / 法线贴图、无球形光源（v0.5 已加方向光「太阳」）
+- **体积介质**：单层平板 / 长方体（不支持分层组织）；介质模式关闭光迹追踪；密度场只支持球状团块；
+  异质介质只做 delta tracking（未做 equiangular / 解析分层采样）
 - **环境贴图是等距柱状投影**，未做重要性采样重映射（太阳占约 40% 的采样概率，够用但不极致）
-- **体积介质、光谱渲染、GPU compute shader**（长期）
+- **光谱渲染、GPU compute shader**（长期）
 
 ## 8. 与 OTRC 主线的关系
 
@@ -455,6 +652,9 @@ RMS = rms((A − B)/√2)，线性亮度：
 - 渲染方程的 NEE / MIS 思想在 3DGS 的光栅化混合权重、体渲染积分中都有对应。
 - HDR 环境贴图 + 重要性采样是工业级离线渲染（Arnold / RenderMan / Cycles）的标准配置，
   也是「从学习项目到真正离线渲染器」的分水岭之一。
+- v0.5 的参与介质输运与 `../tissue-optics-mc`（生物组织光学 Monte Carlo）共用同一套 MCML 基准：
+  组织光学里的散射介质输运、透过率与边界 Fresnel 处理，在渲染器里以另一种数值方法（analog 路径追踪 + NEE）
+  实现并交叉验证——这是 NTU BMDS 方向「医学物理 / 生物医学成像中的光传输建模」的直接练手。
 
 ## 9. 延伸阅读
 
@@ -469,3 +669,8 @@ RMS = rms((A − B)/√2)，线性亮度：
 - Peter Shirley, *Ray Tracing: The Rest of Your Life*（Monte Carlo 与重要性采样入门）
 - PBRT 第 16 章 *Bidirectional Light Transport*（`BDPTIntegrator` / `ConnectBDPT`，本项目的「光迹子路径 + 相机连接」对应其中的 t = 1 连接）
 - Eric Veach, *Robust Monte Carlo Methods for Light Transport Simulation* 第 10 章（双向路径追踪的路径空间与 MIS 权重）
+- Lihong Wang, Steven Jacques, Liqiong Zheng, *MCML — Monte Carlo modeling of light transport in multi-layered tissues*, Computer Methods and Programs in Biomedicine 47 (1995) 131–146（v0.5 探针与验证基准的来源）
+- Jan Novák, Iliyan Georgiev, Johannes Hanika, Wojciech Jarosz, *Monte Carlo Methods for Volumetric Light Transport Simulation*, Eurographics STAR 2018（delta tracking / ratio tracking / 体积 NEE 综述）
+- Louis G. Henyey, Jesse L. Greenstein, *Diffuse radiation in the Galaxy*, ApJ 93 (1941) 70–83（HG 相函数）
+- PBRT 第 11 章 *Volume Rendering*（`VolPathIntegrator`、delta tracking、体积 NEE，本项目的 `trace_vol` 对应其单层简化版）
+- 配套项目 `../tissue-optics-mc`（分层组织 Monte Carlo，同一套 MCML 基准与官方代码对照）

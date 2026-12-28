@@ -2,6 +2,60 @@
 
 按时间倒序记录每次迭代；每个条目写清：做了什么、踩了什么坑、怎么定位、怎么修。
 
+## 2026-12-28 · v0.5.0 体积路径追踪（参与介质）与 MCML 基准验证
+
+**内容**：path-tracing 新增 `volume.h`（`VolMedium` 平板 / 长方体介质 + 密度团块、Henyey–Greenstein 相函数与逆变换采样、
+Fresnel 边界）、`probe.h`（MCML 风格权重法光子包探针，Rsp/Rd/Tt/A + 角度分布 CSV）；`scene.h` 增加 `trace_vol`
+（analog 自由程采样、delta tracking 虚碰撞、ratio tracking 透过率、体积 NEE（太阳 / 面光源 / HDR + MIS）、
+表面 NEE 乘透过率、Fresnel 进入 / 出射边界事件）与 `slab`（验证平板）、`fog`（Cornell + 雾，`--vol-blob` 非均匀雾）
+两个场景；`main.cpp` 新增 `--probe / --slab-d / --sigma-a / --sigma-s / --g / --ior / --vol-blob / --vol-delta /
+--no-sun / --bg / --cam-angle / --stats / --photons / --n-mu`；`scripts/validate_volume.sh` + `analyze_volume.py`
+生成 `results/v05_validation_summary.csv` 与 `results/v05_angular.png`。基准与 `../tissue-optics-mc` 相同（MCML 1995）。
+
+### 体积边界：n=1.5 半无限平板背景=1 只有 0.4094（应 0.2601）
+- 现象：渲染器 bg=1 测试 n=1.5 时得到 0.4094 ≈ 1 − A（匹配边界的值），没有 4% 镜面反射、也没有折射。
+- 根因：第一版 `trace_vol` 只在介质内部做碰撞，射线从空气进入平板时直接进入介质，没有 Fresnel 事件。
+- 修复：加入进入 / 出射边界事件 `slab_refract_or_reflect`（按 R 采样反射或折射，TIR 时 R=1），用
+  `strictly_inside(r.o)` 区分「从外到达边界」与「在内部到达边界」，事件后起点沿新方向偏移 `veps = 1e-7`。
+  修复后 256 spp 0.2631，4096 spp 0.2594–0.2598（期望 0.2601）；matched 0.7583（期望 0.7585）；白炉 1.0002。
+
+### 雾场景 `lt=1`（体积模式下光迹追踪没关掉）
+- 根因：`main.cpp` 里 `sc.use_lt = use_lt;` 在场景构造之后执行，把 `build_fog()` 之后设的 `sc.use_lt = false` 覆盖回去。
+- 修复：把 `if (sc.vol.enabled) sc.use_lt = false;` 移到该赋值之后。
+
+### 白炉 0.914 / matched 0.718（比参考低 8% / 5%）——max-depth 截断
+- 根因：默认 `--max-depth 8` 截断长散射路径（白炉 σs·d = 1.8）。验证统一 `--max-depth 200` 后回到 1.0002 / 0.7583。
+
+### 雾把整个画面蒙住 → 介质加 `box_limited`
+- 最初 `VolMedium` 是 x/z 无限平板，相机到房间 3.4 m 光程 τ ≈ 1.07 把 Cornell box 洗白。
+- 修复：`box_limited` 把介质限定在房间 [−1,1]×[0,1.88]×[−2,0]，侧向 n=1 界面 `slab_refract_or_reflect` 自动退化为恒等；
+  雾参数调为 σa=0.002、σs=0.035、g=0.65。
+
+### fog 场景默认参数被 CLI 默认值覆盖 → 整图几乎全黑
+- 现象：AutoDL 上 800×600 渲染结果中心线性亮度 0.0016，只有顶灯附近一条亮带。
+- 根因：`build_fog(sa, ss, g)` 加了默认值后，`main.cpp` 仍把 CLI 变量初值（σa=10、σs=90、g=0.75，供 slab 用）传进去
+  → 雾变成 σt=100/cm 的不透明墙。
+- 修复：`--sigma-a/--sigma-s/--g` 显式给出时才覆盖 fog 默认值（`*_set` 标志）；修复后中心 0.88。重渲染 139 s（均匀）/
+  301 s（非均匀）。
+
+### 验证（AutoDL 80 线程，`scripts/validate_volume.sh`）
+- 探针 slab_matched（n=1, μa=10, μs=90, g=0.75, d=0.02）：layer Rd 0.097271±0.000074 / Tt 0.661045±0.000104 / A 0.241684
+  （van de Hulst 0.097390 / 0.660960；MCML 1.0 代码 0.097182 / 0.661307 / 0.241511）；delta 0.097339 / 0.661084 / 0.241577；
+  balance 1.000000。
+- 探针 semi_inf（n=1.5, g=0）：layer Rsp+Rd 0.259954±0.000088（Giovanelli 0.2600；表 6.2 含镜面 0.25907；Prahl 0.26079；
+  GEANT4 0.25969）、Rd 0.219954（MCML 1.0 代码 0.220104）；delta 0.259884 / 0.219884；balance 1.000078。
+- 探针异质团块（delta tracking）balance 1.000000。
+- 渲染器 bg=1：matched 0.758303±0.000215（1−A 0.758489）、semi_inf 0.260134±0.000227（0.260104）、白炉 1.000205±0.000125。
+- 太阳角度（相机 0°/30°/60°）：L_r 0.019607 / 0.023825 / 0.038004 vs 探针 0.019727 / 0.023779 / 0.038153（−0.61% / +0.20% / −0.39%，
+  在探针 0.01 bin 宽度的离散化误差内）。
+
+### 结果（AutoDL，80 线程）
+| 场景 | 分辨率 / spp | 时间 | 备注 |
+|---|---|---|---|
+| fog（均匀雾，max-depth 24） | 800×600 / 2025 | 139 s | σa=0.002, σs=0.035, g=0.65 |
+| fog_blobs（非均匀雾，delta + ratio tracking） | 800×600 / 2025 | 301 s | 两个密度团块 boost 30 / 12 |
+| validate_volume.sh 全套 | 探针 5×1000 万光子 + 渲染 6×160×120 / 4096 spp | ~1.5 min | 见 `results/v05_validate.log` |
+
 ## 2026-12-28 · v0.4.0 分区式双向路径追踪：PT + 光迹追踪（焦散）
 
 **内容**：path-tracing 把焦散路径（相机 → 漫反射 → 镜面/玻璃 → 光源）从 PT 中切出来，交给从光源一侧出发的光迹追踪

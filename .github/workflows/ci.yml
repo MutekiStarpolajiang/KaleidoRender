@@ -33,7 +33,12 @@ jobs:
           ./build/pt --scene caustic --width 160 --height 120 --spp 4 --out /tmp/caustic.ppm
           ./build/pt --scene caustic --width 160 --height 120 --spp 4 --no-lt --out /tmp/caustic_nolt.ppm
           ./build/pt --scene caustic --width 160 --height 120 --spp 4 --lt-only --out /tmp/caustic_ltonly.ppm
-          test -s /tmp/cornell.ppm && test -s /tmp/studio.ppm && test -s /tmp/showcase.ppm && test -s /tmp/showcase_nomis.ppm && test -s /tmp/sunset.ppm && test -s /tmp/sunset_uni.ppm && test -s /tmp/caustic.ppm && test -s /tmp/caustic_nolt.ppm && test -s /tmp/caustic_ltonly.ppm
+          ./build/pt --scene slab --slab-d 0.02 --sigma-a 10 --sigma-s 90 --g 0.75 --ior 1.0 --no-sun --bg 1 --width 64 --height 48 --spp 16 --max-depth 64 --stats --out /tmp/slab.ppm
+          ./build/pt --scene fog --width 160 --height 120 --spp 4 --max-depth 12 --out /tmp/fog.ppm
+          ./build/pt --scene fog --width 160 --height 120 --spp 4 --max-depth 12 --vol-blob "0.1,0.5,-0.5,0.5,10" --out /tmp/fog_blobs.ppm
+          ./build/pt --probe --slab-d 0.02 --sigma-a 10 --sigma-s 90 --g 0.75 --ior 1.0 --photons 20000 --threads 2 --out /tmp/probe_slab
+          ./build/pt --probe --slab-d 0.5 --sigma-a 10 --sigma-s 90 --g 0 --ior 1.5 --vol-delta --photons 20000 --threads 2 --out /tmp/probe_semi
+          test -s /tmp/cornell.ppm && test -s /tmp/studio.ppm && test -s /tmp/showcase.ppm && test -s /tmp/showcase_nomis.ppm && test -s /tmp/sunset.ppm && test -s /tmp/sunset_uni.ppm && test -s /tmp/caustic.ppm && test -s /tmp/caustic_nolt.ppm && test -s /tmp/caustic_ltonly.ppm && test -s /tmp/slab.ppm && test -s /tmp/fog.ppm && test -s /tmp/fog_blobs.ppm && test -s /tmp/probe_slab_probe_summary.csv && test -s /tmp/probe_semi_probe_mu.csv
 
   python:
     name: Smoke-test differentiable rendering (CPU)

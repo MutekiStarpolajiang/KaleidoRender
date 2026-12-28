@@ -1,7 +1,9 @@
 // Monte Carlo 路径追踪器（C++17 + OpenMP）
+// v0.5：参与介质（homogeneous + heterogeneous delta tracking）+ HG 相函数 + 方向光（太阳）+ 体积 NEE / 透过率
 // v0.4：PT + 光迹追踪（light tracing）分区式双向路径追踪（焦散）+ MIS + GGX（Kulla–Conty 多次散射补偿）
 //       + HDR 环境贴图重要性采样 + 景深 + ACES 色调映射
-// 用法: pt --scene cornell|studio|showcase|sunset|caustic [--mesh obj] [--env x.hdr] --width 640 --height 480 --spp 256 --out out.ppm
+// 用法: pt --scene cornell|studio|showcase|sunset|caustic|slab|fog [--mesh obj] [--env x.hdr] --width 640 --height 480 --spp 256 --out out.ppm
+//       pt --probe --slab-d 0.02 --sigma-a 10 --sigma-s 90 --g 0.75 --ior 1.0 --photons 10000000 --out results/slab_matched
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -9,6 +11,7 @@
 #include <chrono>
 #include <omp.h>
 #include "scene.h"
+#include "probe.h"
 
 static double tonemap_aces(double x) {
     // Narkowicz 2015 ACES filmic 近似
@@ -24,6 +27,14 @@ int main(int argc, char** argv) {
     double clamp_val = 10.0;   // 单样本亮度上限（<=0 关闭），抑制焦散火萤
     double exposure = 1.0, aperture = 0.0, focus = 0.0;
     bool use_mis = true, env_uniform = false, use_lt = true, lt_only = false;
+    // v0.5：体积介质 / 探针
+    bool probe_mode = false, vol_delta = false, stats = false, no_sun = false, out_set = false;
+    long long photons = 1000000;
+    int n_mu = 50;
+    double slab_d = 0.02, sigma_a = 10.0, sigma_s = 90.0, vol_g = 0.75, vol_ior = 1.0;
+    double bg = 0.0, cam_angle = 0.0;
+    bool sigma_a_set = false, sigma_s_set = false, g_set = false;
+    std::string blobs;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() { return (i + 1 < argc) ? argv[++i] : ""; };
@@ -44,15 +55,51 @@ int main(int argc, char** argv) {
         else if (a == "--no-lt") use_lt = false;
         else if (a == "--lt-only") lt_only = true;
         else if (a == "--threads") threads = std::atoi(next());
-        else if (a == "--out") out = next();
+        else if (a == "--out") { out = next(); out_set = true; }
+        // ---- v0.5 ----
+        else if (a == "--probe") probe_mode = true;
+        else if (a == "--slab-d") slab_d = std::atof(next());
+        else if (a == "--sigma-a") { sigma_a = std::atof(next()); sigma_a_set = true; }
+        else if (a == "--sigma-s") { sigma_s = std::atof(next()); sigma_s_set = true; }
+        else if (a == "--g") { vol_g = std::atof(next()); g_set = true; }
+        else if (a == "--ior") vol_ior = std::atof(next());
+        else if (a == "--vol-blob") blobs = next();
+        else if (a == "--vol-delta") vol_delta = true;
+        else if (a == "--bg") bg = std::atof(next());
+        else if (a == "--no-sun") no_sun = true;
+        else if (a == "--cam-angle") cam_angle = std::atof(next());
+        else if (a == "--stats") stats = true;
+        else if (a == "--photons") photons = std::strtoll(next(), nullptr, 10);
+        else if (a == "--n-mu") n_mu = std::atoi(next());
     }
     if (threads < 1) threads = 1;
+    if (probe_mode) {
+        // MCML 风格光子包探针（复用 volume.h 的介质/相函数/Fresnel 代码）
+        VolMedium vol;
+        vol.enabled = true; vol.y1 = 0.0; vol.y0 = -slab_d;
+        vol.sigma_a = sigma_a; vol.sigma_s = sigma_s; vol.g = vol_g; vol.ior = vol_ior;
+        if (!blobs.empty()) { vol.blobs = parse_blobs(blobs); vol.heterogeneous = true; }
+        ProbeConfig pc;
+        pc.delta = vol_delta || vol.heterogeneous; pc.photons = photons; pc.n_mu = n_mu; pc.threads = threads;
+        pc.out = out_set ? out : "";
+        return run_probe(vol, pc);
+    }
     Scene sc;
     if (scene_name == "studio") sc = build_studio(mesh_path);
     else if (scene_name == "showcase") sc = build_showcase();
     else if (scene_name == "sunset") sc = build_sunset(env_path.empty() ? "../assets/sky_sunset.hdr" : env_path);
     else if (scene_name == "caustic") sc = build_caustic();
+    else if (scene_name == "slab") sc = build_slab_volume(slab_d, sigma_a, sigma_s, vol_g, vol_ior, blobs);
+    else if (scene_name == "fog") {
+        sc = build_fog(sigma_a_set ? sigma_a : 0.002, sigma_s_set ? sigma_s : 0.035, g_set ? vol_g : 0.65);
+        if (!blobs.empty()) { sc.vol.blobs = parse_blobs(blobs); sc.vol.heterogeneous = true; }
+    }
     else sc = build_cornell();
+    if (scene_name == "slab") {
+        if (no_sun) sc.has_sun = false;
+        sc.background = {bg, bg, bg};
+    }
+    if (vol_delta && sc.vol.enabled) sc.vol.heterogeneous = true;
     if (scene_name != "sunset" && !env_path.empty()) {
         // 任意场景都可以用 --env 指定 HDR 环境贴图（替代背景 / 程序化天空）
         HDRImage hdr;
@@ -71,6 +118,11 @@ int main(int argc, char** argv) {
         cam.lookfrom = {0.0, 1.45, 5.4}; cam.lookat = {0.0, 0.62, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 33.0;
     } else if (scene_name == "caustic") {
         cam.lookfrom = {0.1, 1.35, 4.9}; cam.lookat = {0.05, 0.55, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 34.0;
+    } else if (scene_name == "slab") {
+        // 相机在平板中心正上方沿天顶角 cam_angle 观察（平板侧向无限，辐射亮度与位置无关）
+        double th = cam_angle * M_PI / 180.0;
+        cam.lookfrom = {3.0 * std::sin(th), 3.0 * std::cos(th), 0.0};
+        cam.lookat = {0.0, 0.0, 0.0}; cam.vup = {0, 0, -1}; cam.vfov = 8.0;
     } else {
         cam.lookfrom = {0.0, 1.0, 3.4}; cam.lookat = {0.0, 1.0, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 40.0;
     }
@@ -80,6 +132,7 @@ int main(int argc, char** argv) {
     cam.init();
     if (cam.aperture > 0.0) sc.use_lt = false;            // 相机连接目前只支持针孔相机
     if (!sc.env.valid() && !sc.has_light) sc.use_lt = false;   // 没有可采样的光源
+    if (sc.vol.enabled) sc.use_lt = false;                // v0.5：光迹追踪暂不支持参与介质
 
     int n = std::max(1, (int)std::round(std::sqrt((double)spp)));
     int spp_actual = n * n;
@@ -138,15 +191,31 @@ int main(int argc, char** argv) {
     }
     auto t1 = std::chrono::steady_clock::now();
     double sec = std::chrono::duration<double>(t1 - t0).count();
+    if (stats) {
+        // v0.5：中心 1/4 区域的平均线性辐射亮度（未曝光/未色调映射），用于数值对照
+        int x0 = W * 3 / 8, x1 = W * 5 / 8, y0 = H * 3 / 8, y1 = H * 5 / 8;
+        double sr = 0, sg = 0, sb = 0, sr2 = 0;
+        long long cnt = 0;
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x) {
+                Vec3 c = pt_acc[(size_t)y * W + x] / (double)spp_actual;
+                sr += c.x; sg += c.y; sb += c.z; sr2 += c.x * c.x; ++cnt;
+            }
+        double mr = sr / cnt;
+        double se = std::sqrt(std::max(0.0, sr2 / cnt - mr * mr) / cnt);
+        std::printf("stats center_linear R=%.6f G=%.6f B=%.6f (R se=%.6f, pixels=%lld)\n",
+                    mr, sg / cnt, sb / cnt, se, cnt);
+    }
     FILE* f = std::fopen(out.c_str(), "wb");
     if (!f) { std::fprintf(stderr, "无法写入 %s\n", out.c_str()); return 1; }
     std::fprintf(f, "P6\n%d %d\n255\n", W, H);
     std::fwrite(img.data(), 1, img.size(), f);
     std::fclose(f);
-    std::printf("scene=%s %dx%d spp=%d (%dx%d) max_depth=%d clamp=%.1f mis=%d lt=%d%s env=%s%s aperture=%.3f exposure=%.2f tonemap=%s threads=%d time=%.2fs -> %s\n",
+    std::printf("scene=%s %dx%d spp=%d (%dx%d) max_depth=%d clamp=%.1f mis=%d lt=%d%s env=%s%s vol=%s aperture=%.3f exposure=%.2f tonemap=%s threads=%d time=%.2fs -> %s\n",
                 scene_name.c_str(), W, H, spp_actual, n, n, max_depth, clamp_val, (int)use_mis,
                 (int)sc.use_lt, sc.lt_only ? "(lt-only)" : "",
                 sc.env.valid() ? "hdr" : (sc.use_env ? "sky" : "none"), env_uniform ? "(uniform)" : "",
+                sc.vol.enabled ? (sc.vol.heterogeneous ? "hetero" : "homog") : "off",
                 aperture, exposure, tonemap.c_str(), threads, sec, out.c_str());
     return 0;
 }

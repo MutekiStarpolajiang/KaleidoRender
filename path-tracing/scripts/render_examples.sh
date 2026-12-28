@@ -61,3 +61,13 @@ $PY scripts/ppm_to_png.py results/caustic_ltonly.ppm results/caustic_ltonly.png
 ./build/pt --scene caustic --width 400 --height 300 --spp 256 --clamp 0 --out results/caustic_noise_lt.ppm
 $PY scripts/ppm_to_png.py results/caustic_noise_nolt.ppm results/caustic_noise_nolt.png
 $PY scripts/ppm_to_png.py results/caustic_noise_lt.ppm results/caustic_noise_lt.png
+
+# ---- v0.5：体积路径追踪（参与介质 + HG 相函数 + delta tracking）----
+# Cornell + 均匀雾（σa=0.002, σs=0.035, g=0.65；雾限定在房间内部）
+./build/pt --scene fog --width 800 --height 600 --spp 2025 --max-depth 24 --out results/fog.ppm
+$PY scripts/ppm_to_png.py results/fog.ppm results/fog.png
+# 非均匀雾（两个密度团块，delta tracking 采样；NEE 透过率用 ratio tracking）
+./build/pt --scene fog --width 800 --height 600 --spp 2025 --max-depth 24 \
+  --vol-blob "0.0,1.15,-1.0,0.55,30; 0.55,0.45,-0.45,0.40,12" --out results/fog_blobs.ppm
+$PY scripts/ppm_to_png.py results/fog_blobs.ppm results/fog_blobs.png
+# 物理验证套件（探针 + 渲染器 bg=1 / 太阳角度测试）见 scripts/validate_volume.sh
