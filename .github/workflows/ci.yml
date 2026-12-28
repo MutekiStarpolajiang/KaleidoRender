@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  cpp:
+    name: Build & smoke-render (C++17)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build ray-tracing
+        run: |
+          cd ray-tracing
+          bash scripts/build.sh
+          ./build/rt --scene classic --width 160 --height 120 --spp 1 --out /tmp/classic.ppm
+          ./build/rt --scene mesh --mesh ../assets/wrench_lowpoly.obj --width 160 --height 120 --spp 1 --out /tmp/mesh.ppm
+          test -s /tmp/classic.ppm && test -s /tmp/mesh.ppm
+
+      - name: Build path-tracing
+        run: |
+          cd path-tracing
+          bash scripts/build.sh
+          ./build/pt --scene cornell --width 160 --height 120 --spp 4 --out /tmp/cornell.ppm
+          ./build/pt --scene studio --mesh ../assets/wrench_lowpoly.obj --width 160 --height 120 --spp 4 --out /tmp/studio.ppm
+          test -s /tmp/cornell.ppm && test -s /tmp/studio.ppm
+
+  python:
+    name: Smoke-test differentiable rendering (CPU)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy pillow matplotlib
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Syntax check
+        run: python -m py_compile differentiable-rendering/diffrender/*.py differentiable-rendering/train_pose.py differentiable-rendering/train_shape.py
+      - name: Smoke run (2 steps, 32x32)
+        run: |
+          cd differentiable-rendering
+          python train_pose.py --steps 2 --size 32 --out /tmp/smoke
+          python train_shape.py --steps 2 --size 32 --out /tmp/smoke
+          test -s /tmp/smoke/pose_compare.png && test -s /tmp/smoke/shape_compare.png
