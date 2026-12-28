@@ -10,7 +10,7 @@
 #include "vec3.h"
 #include "ray.h"
 
-enum MatType { MAT_DIFFUSE = 0, MAT_METAL = 1, MAT_GLASS = 2, MAT_LIGHT = 3, MAT_CHECKER = 4 };
+enum MatType { MAT_DIFFUSE = 0, MAT_METAL = 1, MAT_GLASS = 2, MAT_LIGHT = 3, MAT_CHECKER = 4, MAT_ROUGH = 5 };
 
 struct Material {
     int type = MAT_DIFFUSE;
@@ -20,6 +20,10 @@ struct Material {
     double fuzz = 0.0;
     double ior = 1.5;
     double checker_scale = 1.0;
+    // ---- v0.2：微表面材质（MAT_ROUGH，metallic-roughness 工作流）----
+    double roughness = 0.25;       // 感知粗糙度，alpha = roughness²
+    double metallic = 0.0;         // 0 = 电介质（F0=0.04 + 漫反射），1 = 导体（F0=albedo）
+    int use_checker = 0;           // 1 = 用 albedo/albedo2 做棋盘格
 };
 
 struct HitRecord {

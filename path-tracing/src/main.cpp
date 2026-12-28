@@ -1,5 +1,6 @@
 // Monte Carlo 路径追踪器（C++17 + OpenMP）
-// 用法: pt --scene cornell|studio [--mesh obj] --width 640 --height 480 --spp 256 --out out.ppm
+// v0.2：MIS + GGX 微表面 + 环境光 + 景深 + ACES 色调映射
+// 用法: pt --scene cornell|studio|showcase [--mesh obj] --width 640 --height 480 --spp 256 --out out.ppm
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -8,10 +9,20 @@
 #include <omp.h>
 #include "scene.h"
 
+static double tonemap_aces(double x) {
+    // Narkowicz 2015 ACES filmic 近似
+    const double a = 2.51, b = 0.03, c = 2.43, d = 0.59, e = 0.14;
+    x = std::max(0.0, x);
+    double y = (x * (a * x + b)) / (x * (c * x + d) + e);
+    return std::min(1.0, std::max(0.0, y));
+}
+
 int main(int argc, char** argv) {
-    std::string scene_name = "cornell", mesh_path = "", out = "out.ppm";
+    std::string scene_name = "cornell", mesh_path = "", out = "out.ppm", tonemap = "aces";
     int W = 640, H = 480, spp = 256, threads = omp_get_max_threads(), max_depth = 8;
     double clamp_val = 10.0;   // 单样本亮度上限（<=0 关闭），抑制焦散火萤
+    double exposure = 1.0, aperture = 0.0, focus = 0.0;
+    bool use_mis = true;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() { return (i + 1 < argc) ? argv[++i] : ""; };
@@ -22,18 +33,31 @@ int main(int argc, char** argv) {
         else if (a == "--spp") spp = std::atoi(next());
         else if (a == "--max-depth") max_depth = std::atoi(next());
         else if (a == "--clamp") clamp_val = std::atof(next());
+        else if (a == "--exposure") exposure = std::atof(next());
+        else if (a == "--aperture") aperture = std::atof(next());
+        else if (a == "--focus") focus = std::atof(next());
+        else if (a == "--tonemap") tonemap = next();
+        else if (a == "--no-mis") use_mis = false;
         else if (a == "--threads") threads = std::atoi(next());
         else if (a == "--out") out = next();
     }
-    Scene sc = (scene_name == "studio") ? build_studio(mesh_path) : build_cornell();
+    Scene sc;
+    if (scene_name == "studio") sc = build_studio(mesh_path);
+    else if (scene_name == "showcase") sc = build_showcase();
+    else sc = build_cornell();
     sc.max_depth = max_depth;
+    sc.use_mis = use_mis;
     Camera cam;
     if (scene_name == "studio") {
         cam.lookfrom = {0.0, 1.25, 3.6}; cam.lookat = {0.0, 0.68, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 38.0;
+    } else if (scene_name == "showcase") {
+        cam.lookfrom = {0.0, 1.45, 5.4}; cam.lookat = {0.0, 0.62, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 33.0;
     } else {
         cam.lookfrom = {0.0, 1.0, 3.4}; cam.lookat = {0.0, 1.0, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 40.0;
     }
     cam.aspect = (double)W / H;
+    cam.aperture = aperture;
+    cam.focus_dist = focus;
     cam.init();
 
     int n = std::max(1, (int)std::round(std::sqrt((double)spp)));
@@ -56,16 +80,16 @@ int main(int argc, char** argv) {
                     acc += c;
                 }
             }
-            acc = acc / (double)(n * n) * 1.4;   // 曝光补偿
-            auto tonemap = [](double c) {
-                c = c / (1.0 + c);   // Reinhard
+            acc = acc / (double)(n * n) * exposure;
+            auto tonemap_fn = [&](double c) {
+                c = (tonemap == "reinhard") ? c / (1.0 + c) : tonemap_aces(c);
                 c = std::pow(std::max(0.0, std::min(1.0, c)), 1.0 / 2.2);
                 return (unsigned char)(c * 255.0 + 0.5);
             };
             size_t idx = ((size_t)y * W + x) * 3;
-            img[idx + 0] = tonemap(acc.x);
-            img[idx + 1] = tonemap(acc.y);
-            img[idx + 2] = tonemap(acc.z);
+            img[idx + 0] = tonemap_fn(acc.x);
+            img[idx + 1] = tonemap_fn(acc.y);
+            img[idx + 2] = tonemap_fn(acc.z);
         }
     }
     auto t1 = std::chrono::steady_clock::now();
@@ -75,7 +99,8 @@ int main(int argc, char** argv) {
     std::fprintf(f, "P6\n%d %d\n255\n", W, H);
     std::fwrite(img.data(), 1, img.size(), f);
     std::fclose(f);
-    std::printf("scene=%s %dx%d spp=%d (%dx%d) max_depth=%d clamp=%.1f threads=%d time=%.2fs -> %s\n",
-                scene_name.c_str(), W, H, n * n, n, n, max_depth, clamp_val, threads, sec, out.c_str());
+    std::printf("scene=%s %dx%d spp=%d (%dx%d) max_depth=%d clamp=%.1f mis=%d aperture=%.3f exposure=%.2f tonemap=%s threads=%d time=%.2fs -> %s\n",
+                scene_name.c_str(), W, H, n * n, n, n, max_depth, clamp_val, (int)use_mis, aperture, exposure,
+                tonemap.c_str(), threads, sec, out.c_str());
     return 0;
 }
