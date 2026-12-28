@@ -1,0 +1,142 @@
+# render-lab
+
+**从零实现的光线追踪 → 路径追踪 → 可微渲染**（C++17 + PyTorch，无渲染库依赖）
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![C++17](https://img.shields.io/badge/C%2B%2B-17-blue.svg)]()
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.x-ee4c2c.svg)]()
+
+一个用于学习图形学渲染管线的实验仓库：不用任何渲染库，从零实现
+① **Whitted 光线追踪**（BVH / 软阴影 / 反射折射）、
+② **Monte Carlo 路径追踪**（NEE / 余弦采样 / 俄罗斯轮盘）、
+③ **可微软光栅化**（6-DoF 位姿优化 / 顶点形状优化），
+并把可微渲染接到工业检测（CAD 轮廓对齐、6D 位姿）上。
+
+| 项目 | 核心内容 | 语言 | 运行环境 | 代表结果 |
+|---|---|---|---|---|
+| [`ray-tracing/`](ray-tracing) | Whitted 光线追踪、BVH、圆盘面光源软阴影、Lambert/Phong/金属/玻璃 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，16 spp，< 1 s |
+| [`path-tracing/`](path-tracing) | 渲染方程、NEE、余弦半球采样、俄罗斯轮盘、火萤钳制 | C++17 + OpenMP | `g++`，无第三方依赖 | 640×480，2025 spp，~1 分钟 |
+| [`differentiable-rendering/`](differentiable-rendering) | 可微软光栅化、软轮廓 IoU、位姿/形状优化 | Python + PyTorch | `pip install torch matplotlib numpy` | 128×128，500 步，~25 s（GPU） |
+
+## 效果展示
+
+| ray-tracing：classic | ray-tracing：CAD 网格（BVH） |
+|---|---|
+| ![classic](ray-tracing/results/classic.png) | ![mesh](ray-tracing/results/mesh_wrench.png) |
+
+| path-tracing：Cornell box | path-tracing：工作室 |
+|---|---|
+| ![cornell](path-tracing/results/cornell.png) | ![studio](path-tracing/results/studio_wrench.png) |
+
+| 可微渲染：位姿优化（22° → 1.35°，IoU 0.375 → 0.978） | 可微渲染：形状优化（IoU 0.64/0.69 → 0.995/0.996） |
+|---|---|
+| ![pose](differentiable-rendering/results/pose_compare.png) | ![shape](differentiable-rendering/results/shape_compare.png) |
+
+## 功能清单
+
+### ray-tracing — Whitted 光线追踪
+- [x] 针孔相机（lookfrom / lookat / vup / vfov）
+- [x] 球 / 平面 / 三角形（Möller–Trumbore）/ OBJ 网格加载（居中缩放 + 面积加权顶点法线）
+- [x] BVH：最长轴中位数划分、叶子 ≤ 4、AABB slab 测试、显式栈迭代遍历
+- [x] 圆盘面光源软阴影（每采样取灯上随机点）
+- [x] 材质：Lambert、Phong（高光 + 可调镜面反射）、金属（反射 + fuzz）、玻璃（Snell + Schlick Fresnel + 全内反射）、棋盘格
+- [x] 每像素 n×n 分层抖动抗锯齿；Reinhard + gamma 2.2；PPM(P6) 输出
+- [ ] 景深（薄透镜相机）
+- [ ] 纹理映射 / 程序化纹理
+
+### path-tracing — Monte Carlo 路径追踪
+- [x] 迭代式路径追踪（throughput 累积，非递归），深度上限 8
+- [x] 直接光采样 NEE：矩形面积光采样，面积 pdf → 立体角 pdf（`pdf_solid = (1/area)·dist²/cos_light`）
+- [x] 余弦加权半球采样 + ONB 局部坐标系
+- [x] `last_specular` 标记：漫反射顶点跳过 BSDF 采样打到灯的发光，避免与 NEE 重复计数
+- [x] 俄罗斯轮盘（第 3 次弹射后，无偏）
+- [x] 火萤钳制（`--clamp`，按亮度比例压到上限，默认 10）
+- [x] 场景：Cornell box（漫反射球 + 玻璃球 + 金属球）、工作室（棋盘格地面 + CAD 网格 + 三球）
+- [ ] 多重重要性采样 MIS（平衡启发式）
+- [ ] 景深
+- [ ] 双向路径追踪 BDPT / 光子映射（消焦散火萤）
+- [ ] 体积介质（参与介质 + 相函数）
+- [ ] 光谱渲染
+
+### differentiable-rendering — 可微软光栅化
+- [x] 透视投影 + Rodrigues 轴角 + look_at 相机，全链路对顶点 / 位姿可导
+- [x] 有向边距 δ（内部：到三条边直线距离取最小；外部：到三条边线段距离取负）+ 面积门控
+- [x] 软覆盖 `alpha = sigmoid(k·δ)`；软并集轮廓 `mask = 1 − Π(1 − alpha)`
+- [x] 软 z-buffer：`w = alpha·exp(−β(z − z_pix_min))`，逐像素相对最近深度
+- [x] 硬光栅化 `hard_rasterize`（生成目标图 / 评估）
+- [x] 损失：soft IoU 轮廓损失、带掩码 L1 光度损失
+- [x] 6-DoF 位姿优化：`R = R_gt @ Rodrigues(rvec)` + `t`，Adam + 余弦退火，k 2.0→5.0 退火
+- [x] 顶点形状优化：每顶点位移 `dV` + 边长变化正则 + L2 正则（2 视角轮廓监督）
+- [x] 顶点聚类网格简化（7461 顶点 / 14872 面 → 578 面低模）
+- [ ] 多视角联合位姿优化（3+ 相机）
+- [ ] 深度监督 / 深度图损失
+- [ ] 可微路径追踪（重参数化梯度）
+- [ ] 真实数据：XYZ-IBD / BOP 6D 位姿精修（粗位姿 → 可微渲染精修）
+
+路线图与版本计划见 [`docs/ROADMAP.md`](docs/ROADMAP.md)，开发日志见 [`docs/DEVLOG.md`](docs/DEVLOG.md)。
+
+## 仓库结构
+
+```
+render-lab/
+├── README.md                      # 本文件
+├── LICENSE                        # MIT
+├── assets/
+│   └── wrench_lowpoly.obj         # 578 面低模扳手（由 XYZ-IBD CAD 顶点聚类得到），演示用
+├── ray-tracing/                   # 项目 1：Whitted 光线追踪
+│   ├── src/  scripts/  results/  README.md
+├── path-tracing/                  # 项目 2：Monte Carlo 路径追踪
+│   ├── src/  scripts/  results/  README.md
+├── differentiable-rendering/      # 项目 3：可微软光栅化
+│   ├── diffrender/  train_pose.py  train_shape.py  scripts/  results/  README.md
+├── docs/
+│   ├── ROADMAP.md                 # 版本路线图与待办
+│   ├── DEVLOG.md                  # 开发日志（含调试记录）
+│   ├── OTRC.md                    # 与工业检测（XYZ-IBD / BOP）的连接
+│   └── LEARNING_PLAN.md           # 8–11 天学习路线
+└── .github/workflows/ci.yml       # CI：编译 + 冒烟渲染 + Python 语法/训练冒烟
+```
+
+每个子项目目录下都有独立的 `README.md`：目标、目录、运行方式、实现要点、**调试记录**、学习任务、延伸阅读。
+
+## 快速开始
+
+```bash
+# 1) ray-tracing（C++17 + OpenMP）
+cd ray-tracing && bash scripts/render_examples.sh     # 编译 + 渲染 classic 与 CAD 网格示例（需 python3 + Pillow 转 PNG）
+
+# 2) path-tracing（C++17 + OpenMP）
+cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 Cornell 与工作室（640×480，2025 spp，约 1–2 分钟）
+./build/pt --scene cornell --width 320 --height 240 --spp 64 --out /tmp/c.ppm   # 快速试渲
+
+# 3) differentiable-rendering（PyTorch）
+cd differentiable-rendering && bash scripts/run_demo.sh   # 位姿优化 + 形状优化（GPU 约 1 分钟）
+```
+
+依赖：`g++`（C++17、OpenMP）；Python 3.9+、`numpy`、`pillow`、`matplotlib`、`torch`。
+
+## 结果
+
+| 实验 | 指标 | 初始 | 优化后 |
+|---|---|---|---|
+| 位姿优化（500 步，128×128） | 轮廓 IoU | 0.375 | **0.978** |
+| | 旋转误差 | 22.0° | **1.35°** |
+| | 平移误差 | 0.141 | **0.011** |
+| 形状优化（300 步，128×128，2 视角） | 视角 1 / 视角 2 IoU | 0.637 / 0.686 | **0.995 / 0.996** |
+
+## 与研究工作
+
+`docs/OTRC.md` 记录了这个仓库如何接到工业检测研究：XYZ-IBD（BOP-Industrial）物体 6D 位姿与形状估计——
+3DGS 新视角合成 → CAD 轮廓可微优化 → 可微渲染位姿 / 形状精修 → BOP 评测。
+
+## 参考
+
+- Peter Shirley, *Ray Tracing in One Weekend* 系列
+- *Physically Based Rendering: From Theory to Implementation*（PBRT）
+- Kevin Beason, *smallpt*
+- Liu et al., *Soft Rasterizer: A Differentiable Renderer for Image-based 3D Reasoning*, ICCV 2019
+- Laine et al., *Modular Primitives for High-Performance Differentiable Rendering*（nvdiffrast）, 2020
+
+## License
+
+[MIT](LICENSE)
