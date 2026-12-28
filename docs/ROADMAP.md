@@ -19,18 +19,24 @@
 - [ ] 方差定量测量脚本：均匀区域 std–spp 曲线（验证 1/√N）
 - 验收：`path-tracing/README.md` §4 给出 MIS 开/关的同 spp 对比图与噪声统计
 
-## v0.3 — 更物理的光传输
+## v0.3 — 更物理的光传输（2026-12-28，核心项完成）
+
+- [x] path-tracing：HDR 环境贴图（Radiance `.hdr` RGBE + RLE 加载、经纬映射、双线性插值）+ 亮度重要性采样（二维 CDF）+ 环境 NEE 与 MIS；`--env-uniform` 对比方差 2.3×
+- [x] path-tracing：Kulla–Conty 多次散射能量补偿（方向反照率 LUT 24×32 + `f_ms`）；白色导体白炉 0.99–1.01（v0.2 单散射 r=0.6 为 0.59–0.68）
+- [x] path-tracing：`sunset` 场景（日落 HDR 环境光、无面光源）+ `scripts/make_env_hdr.py` 生成 `assets/sky_sunset.hdr`
+- [x] 验收：白色粗糙导体白炉反射率 ≈ 1；环境采样对比图 + 噪声统计见 `path-tracing/README.md` §4.4（MIS+IS 方差为均匀采样 1/2.3、NEE-only 1/10.7）
+- [ ] （顺延 v0.4）双向路径追踪 BDPT 或光子映射（消除 diffuse→metal→light 焦散火萤）
+- [ ] （顺延 v0.4）体积介质：均匀介质 + 相函数（Henyey–Greenstein）+ delta tracking
+- [ ] （顺延 v0.4）光源类型扩展：球形面光源、方向光
+- [ ] （顺延 v0.4）纹理 / 法线贴图
+
+## v0.4 — 光传输补全（BDPT / 体积 / 纹理）与可微渲染进阶
 
 - [ ] 双向路径追踪 BDPT 或光子映射（消除 diffuse→metal→light 焦散火萤）
 - [ ] 体积介质：均匀介质 + 相函数（Henyey–Greenstein）+ delta tracking
-- [ ] 光源类型扩展：球形面光源、方向光、HDR 环境贴图 + 环境重要性采样（与 BSDF 采样做 MIS）
-- [ ] GGX 多次散射能量补偿（Kulla–Conty 方向反照率 LUT）
+- [ ] 光源类型扩展：球形面光源、方向光
 - [ ] 纹理 / 法线贴图
-- 验收：焦散场景在 `--clamp 0` 下无火萤且噪声显著低于 v0.1；白色粗糙导体白炉反射率 ≈ 1
-
-## v0.4 — 可微渲染进阶
-
-- [ ] 多视角联合位姿优化（3+ 相机）
+- [ ] 可微渲染：多视角联合位姿优化（3+ 相机）
 - [ ] 深度图监督的形状优化（解决轮廓监督的深度病态性）
 - [ ] 可微路径追踪原型（重参数化梯度 / 边缘采样）
 - [ ] 梯度校验脚本（`torch.autograd.gradcheck`）

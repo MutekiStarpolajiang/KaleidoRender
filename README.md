@@ -8,14 +8,14 @@
 
 一个用于学习图形学渲染管线的实验仓库：不用任何渲染库，从零实现
 ① **Whitted 光线追踪**（BVH / 软阴影 / 反射折射）、
-② **Monte Carlo 路径追踪渲染器**（MIS / GGX 微表面 / 环境光 / 景深 / ACES）、
+② **Monte Carlo 路径追踪渲染器**（MIS / GGX 微表面 + Kulla–Conty 多次散射补偿 / HDR 环境贴图重要性采样 / 景深 / ACES）、
 ③ **可微软光栅化**（6-DoF 位姿优化 / 顶点形状优化），
 并把可微渲染接到工业检测（CAD 轮廓对齐、6D 位姿）上。
 
 | 项目 | 核心内容 | 语言 | 运行环境 | 代表结果 |
 |---|---|---|---|---|
 | [`ray-tracing/`](ray-tracing) | Whitted 光线追踪、BVH、圆盘面光源软阴影、Lambert/Phong/金属/玻璃 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，16 spp，< 1 s |
-| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质、环境光、薄透镜景深、俄罗斯轮盘、ACES | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1.5 分钟 |
+| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质 + Kulla–Conty 多次散射、HDR 环境贴图 + 亮度重要性采样、薄透镜景深、俄罗斯轮盘、ACES | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1.5–3.5 分钟 |
 | [`differentiable-rendering/`](differentiable-rendering) | 可微软光栅化、软轮廓 IoU、位姿/形状优化 | Python + PyTorch | `pip install torch matplotlib numpy` | 128×128，500 步，~25 s（GPU） |
 
 ## 效果展示
@@ -32,7 +32,11 @@
 |---|---|
 | ![cornell](path-tracing/results/cornell.png) | ![studio](path-tracing/results/studio_wrench.png) |
 
-| path-tracing：MIS 关（NEE-only） | path-tracing：MIS 开（同 spp） |
+| 环境采样：MIS + 重要性采样 | MIS + 均匀采样 | NEE-only（`--no-mis`） |
+|---|---|---|
+| ![env_mis](path-tracing/results/env_mis.png) | ![env_uniform](path-tracing/results/env_uniform.png) | ![env_nee_only](path-tracing/results/env_nee_only.png) |
+
+| MIS 关（NEE-only，面光源） | MIS 开（同 spp） |
 |---|---|
 | ![mis_off](path-tracing/results/mis_off.png) | ![mis_on](path-tracing/results/mis_on.png) |
 
@@ -60,12 +64,13 @@
 - [x] **GGX 微表面材质**（metallic-roughness）：D / Smith G1 / Schlick Fresnel / 半向量采样、漫反射 `(1−F(cosθo))` 能量补偿
 - [x] **白炉验证**：BSDF 采样估计与均匀半球积分一致；白色电介质反射率 ≤ 1（0.946–1.000）
 - [x] **程序化天空环境光**（地平线 → 天顶渐变）
+- [x] **HDR 环境贴图**：Radiance `.hdr`（RGBE + RLE）加载、经纬映射、双线性插值（`--env`，自带 `assets/sky_sunset.hdr`）
+- [x] **环境光重要性采样**：亮度 × sinθ 的二维 CDF（行边缘 + 条件 CDF），环境 NEE + BSDF 逃逸 MIS；`--env-uniform` 可对比（方差 2.3×）
+- [x] **Kulla–Conty 多次散射能量补偿**：方向反照率 LUT `E(μ, α)`（24×32）+ `f_ms`；白色导体白炉 0.99–1.01（v0.2 为 0.59–0.68 @ r=0.6）
 - [x] **薄透镜景深**（`--aperture` / `--focus`）
 - [x] 俄罗斯轮盘（第 3 次弹射后，无偏）；火萤钳制（`--clamp`，默认 10）
 - [x] 色调映射：ACES filmic（默认）/ Reinhard
-- [x] 场景：Cornell box、工作室（棋盘格地面 + CAD 网格 + 三球）、材质展台 showcase（5 个 GGX 球 + 光滑棋盘格地面 + 环境光）
-- [ ] 环境光重要性采样 / HDR 环境贴图
-- [ ] GGX 多次散射能量补偿（Kulla–Conty）
+- [x] 场景：Cornell box、工作室（棋盘格地面 + CAD 网格 + 三球）、材质展台 showcase、日落 sunset（HDR 环境光，无面光源）
 - [ ] 双向路径追踪 BDPT / 光子映射（消焦散火萤）
 - [ ] 体积介质（参与介质 + 相函数）
 - [ ] 光谱渲染
@@ -94,7 +99,8 @@ render-lab/
 ├── README.md                      # 本文件
 ├── LICENSE                        # MIT
 ├── assets/
-│   └── wrench_lowpoly.obj         # 578 面低模扳手（由 XYZ-IBD CAD 顶点聚类得到），演示用
+│   ├── wrench_lowpoly.obj         # 578 面低模扳手（由 XYZ-IBD CAD 顶点聚类得到），演示用
+│   └── sky_sunset.hdr             # 程序化日落天空 HDR（1024×512，RGBE；scripts/make_env_hdr.py 生成）
 ├── ray-tracing/                   # 项目 1：Whitted 光线追踪
 │   ├── src/  scripts/  results/  README.md
 ├── path-tracing/                  # 项目 2：Monte Carlo 路径追踪
@@ -118,9 +124,10 @@ render-lab/
 cd ray-tracing && bash scripts/render_examples.sh     # 编译 + 渲染 classic 与 CAD 网格示例（需 python3 + Pillow 转 PNG）
 
 # 2) path-tracing（C++17 + OpenMP）
-cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 showcase / 景深 / Cornell / 工作室 / MIS 对比（80 核约 5 分钟）
+cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 showcase / 景深 / Cornell / 工作室 / MIS 对比 / 日落 HDR / 环境采样对比（80 核约 8 分钟）
 ./build/pt --scene showcase --width 400 --height 300 --spp 64 --out /tmp/s.ppm   # 快速试渲
 ./build/pt --scene showcase --aperture 0.14 --focus 5.65 --width 800 --height 600 --spp 400 --out /tmp/dof.ppm
+./build/pt --scene sunset --width 400 --height 300 --spp 100 --out /tmp/sun.ppm   # 日落 HDR 环境光
 
 # 3) differentiable-rendering（PyTorch）
 cd differentiable-rendering && bash scripts/run_demo.sh   # 位姿优化 + 形状优化（GPU 约 1 分钟）
