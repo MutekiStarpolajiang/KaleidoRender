@@ -8,14 +8,14 @@
 
 一个用于学习图形学渲染管线的实验仓库：不用任何渲染库，从零实现
 ① **Whitted 光线追踪**（BVH / 软阴影 / 反射折射）、
-② **Monte Carlo 路径追踪渲染器**（MIS / GGX 微表面 + Kulla–Conty 多次散射补偿 / HDR 环境贴图重要性采样 / 景深 / ACES）、
+② **Monte Carlo 路径追踪渲染器**（MIS / GGX 微表面 + Kulla–Conty 多次散射补偿 / HDR 环境贴图重要性采样 / 景深 / ACES / PT + 光迹追踪分区式 BDPT）、
 ③ **可微软光栅化**（6-DoF 位姿优化 / 顶点形状优化），
 并把可微渲染接到工业检测（CAD 轮廓对齐、6D 位姿）上。
 
 | 项目 | 核心内容 | 语言 | 运行环境 | 代表结果 |
 |---|---|---|---|---|
 | [`ray-tracing/`](ray-tracing) | Whitted 光线追踪、BVH、圆盘面光源软阴影、Lambert/Phong/金属/玻璃 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，16 spp，< 1 s |
-| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质 + Kulla–Conty 多次散射、HDR 环境贴图 + 亮度重要性采样、薄透镜景深、俄罗斯轮盘、ACES | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1.5–3.5 分钟 |
+| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质 + Kulla–Conty 多次散射、HDR 环境贴图 + 亮度重要性采样、薄透镜景深、俄罗斯轮盘、ACES、PT + 光迹追踪分区式 BDPT（焦散） | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1–3.5 分钟 |
 | [`differentiable-rendering/`](differentiable-rendering) | 可微软光栅化、软轮廓 IoU、位姿/形状优化 | Python + PyTorch | `pip install torch matplotlib numpy` | 128×128，500 步，~25 s（GPU） |
 
 ## 效果展示
@@ -31,6 +31,14 @@
 | path-tracing：Cornell box（MIS） | path-tracing：工作室 |
 |---|---|
 | ![cornell](path-tracing/results/cornell.png) | ![studio](path-tracing/results/studio_wrench.png) |
+
+| path-tracing：焦散场景（PT + 光迹追踪，v0.4） | 只显示光迹追踪的焦散贡献（`--lt-only`） |
+|---|---|
+| ![caustic](path-tracing/results/caustic.png) | ![caustic_ltonly](path-tracing/results/caustic_ltonly.png) |
+
+| 焦散噪声：`--no-lt`（256 spp，`--clamp 0`） | 焦散噪声：PT+LT（同 spp、同 clamp） |
+|---|---|
+| ![caustic_noise_nolt](path-tracing/results/caustic_noise_nolt.png) | ![caustic_noise_lt](path-tracing/results/caustic_noise_lt.png) |
 
 | 环境采样：MIS + 重要性采样 | MIS + 均匀采样 | NEE-only（`--no-mis`） |
 |---|---|---|
@@ -70,8 +78,9 @@
 - [x] **薄透镜景深**（`--aperture` / `--focus`）
 - [x] 俄罗斯轮盘（第 3 次弹射后，无偏）；火萤钳制（`--clamp`，默认 10）
 - [x] 色调映射：ACES filmic（默认）/ Reinhard
-- [x] 场景：Cornell box、工作室（棋盘格地面 + CAD 网格 + 三球）、材质展台 showcase、日落 sunset（HDR 环境光，无面光源）
-- [ ] 双向路径追踪 BDPT / 光子映射（消焦散火萤）
+- [x] 场景：Cornell box、工作室（棋盘格地面 + CAD 网格 + 三球）、材质展台 showcase、日落 sunset（HDR 环境光，无面光源）、焦散 caustic（45° 小镜面 + 玻璃球 + 顶灯）
+- [x] **分区式双向路径追踪（PT + 光迹追踪 light tracing，v0.4）**：焦散路径（漫反射 → 镜面/玻璃 → 光源）由光源侧子路径采样、非 delta 顶点连到针孔相机（tent splat 滤波）；`--no-lt` / `--lt-only`；解析对照 0.3187 vs 0.3186，方差比 镜面焦散斑 59× / 玻璃焦散环 1320×
+- [ ] 完整 BDPT（顶点连接 + MIS 权重）/ 光子映射（消残余火萤）
 - [ ] 体积介质（参与介质 + 相函数）
 - [ ] 光谱渲染
 
@@ -124,10 +133,11 @@ render-lab/
 cd ray-tracing && bash scripts/render_examples.sh     # 编译 + 渲染 classic 与 CAD 网格示例（需 python3 + Pillow 转 PNG）
 
 # 2) path-tracing（C++17 + OpenMP）
-cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 showcase / 景深 / Cornell / 工作室 / MIS 对比 / 日落 HDR / 环境采样对比（80 核约 8 分钟）
+cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 showcase / 景深 / Cornell / 工作室 / MIS 对比 / 日落 HDR / 环境采样对比 / 焦散对比（80 线程约 12 分钟）
 ./build/pt --scene showcase --width 400 --height 300 --spp 64 --out /tmp/s.ppm   # 快速试渲
 ./build/pt --scene showcase --aperture 0.14 --focus 5.65 --width 800 --height 600 --spp 400 --out /tmp/dof.ppm
 ./build/pt --scene sunset --width 400 --height 300 --spp 100 --out /tmp/sun.ppm   # 日落 HDR 环境光
+./build/pt --scene caustic --width 400 --height 300 --spp 64 --out /tmp/c.ppm     # 焦散（PT + 光迹追踪）；--no-lt / --lt-only 对照
 
 # 3) differentiable-rendering（PyTorch）
 cd differentiable-rendering && bash scripts/run_demo.sh   # 位姿优化 + 形状优化（GPU 约 1 分钟）
@@ -152,7 +162,8 @@ cd differentiable-rendering && bash scripts/run_demo.sh   # 位姿优化 + 形�
 ## 参考
 
 - Peter Shirley, *Ray Tracing in One Weekend* 系列
-- *Physically Based Rendering: From Theory to Implementation*（PBRT）
+- *Physically Based Rendering: From Theory to Implementation*（PBRT，含第 16 章双向光传输）
+- Eric Veach, *Robust Monte Carlo Methods for Light Transport Simulation*（MIS 与双向路径追踪）
 - Kevin Beason, *smallpt*
 - Liu et al., *Soft Rasterizer: A Differentiable Renderer for Image-based 3D Reasoning*, ICCV 2019
 - Laine et al., *Modular Primitives for High-Performance Differentiable Rendering*（nvdiffrast）, 2020

@@ -1,14 +1,29 @@
-# path-tracing — Monte Carlo 路径追踪渲染器（v0.3）
+# path-tracing — Monte Carlo 路径追踪渲染器（v0.4）
 
 - 路径：`path-tracing/`（C++17 + OpenMP，无第三方依赖，`g++` 直接编译）
 - 定位：从 Whitted 光线追踪升级到**物理正确的全局光照**，并逐步长成一个完整离线渲染器：
   **MIS 多重重要性采样、GGX 微表面材质（metallic-roughness + Kulla–Conty 多次散射补偿）、
-  HDR 环境贴图 + 亮度重要性采样、程序化环境光、薄透镜景深、ACES 色调映射**
-- 状态：v0.3 已编译并渲染 800×600 / 2025 spp 示例（AutoDL 80 核，sunset 约 3.5 分钟）
+  HDR 环境贴图 + 亮度重要性采样、程序化环境光、薄透镜景深、ACES 色调映射、
+  PT + 光迹追踪（light tracing）分区式双向路径追踪（焦散）**
+- 状态：v0.4 已编译并渲染 800×600 / 2025 spp 示例（AutoDL 80 线程，caustic 约 3 分钟）
 
-![sunset](results/sunset.png)
+![caustic](results/caustic.png)
 
-日落 HDR 环境光（`--scene sunset`，800×600，2025 spp，无面光源，全部光照来自 `assets/sky_sunset.hdr`）。
+焦散场景 `caustic`（800×600，2025 spp，PT + 光迹追踪分区式 BDPT）：顶灯经 45° 小镜面反射到地面的焦散斑
+（前景中右侧的亮斑）和玻璃球折射焦散（球底亮环）都由光迹追踪从光源一侧采样；镜面里映出的是玻璃球。
+
+| `--no-lt`（纯 PT，焦散由 BSDF 采样估计） | `--lt-only`（只显示光迹追踪的焦散贡献） |
+|---|---|
+| ![caustic_nolt](results/caustic_nolt.png) | ![caustic_ltonly](results/caustic_ltonly.png) |
+
+噪声对比（400×300，256 spp，`--clamp 0`，独立双渲染，线性亮度 RMS）：`--no-lt` 焦散区 RMS 为 0.054
+（镜面焦散斑）/ 0.335（玻璃焦散环），PT+LT 为 0.0070 / 0.0092（方差比 59× / 1320×），见 §4.5。
+
+| `--no-lt`（`--clamp 0`：焦散火萤） | PT+LT（同 spp、同 clamp） |
+|---|---|
+| ![caustic_noise_nolt](results/caustic_noise_nolt.png) | ![caustic_noise_lt](results/caustic_noise_lt.png) |
+
+其余场景（v0.3）：日落 HDR 环境光 `sunset`（800×600，2025 spp，无面光源，全部光照来自 `assets/sky_sunset.hdr`）。
 环境采样对比（400×300，100 spp，`--clamp 0`）：
 
 | MIS + 亮度重要性采样（默认） | MIS + 均匀球面采样（`--env-uniform`） | NEE-only（`--no-mis`） |
@@ -19,7 +34,7 @@
 |---|---|
 | ![showcase](results/showcase.png) | ![showcase_dof](results/showcase_dof.png) |
 
-| Cornell box | 工作室（低模扳手） |
+| Cornell box（v0.4 重渲染，含光迹追踪） | 工作室（低模扳手，v0.4 重渲染） |
 |---|---|
 | ![cornell](results/cornell.png) | ![studio](results/studio_wrench.png) |
 
@@ -34,12 +49,13 @@ path-tracing/
     hittable.h  球 / 平面 / 四边形面片 / 三角形网格（OBJ + BVH）、材质结构
     bsdf.h      GGX 微表面 BSDF（D / G1 / Schlick Fresnel / 半向量采样）、Kulla–Conty 多次散射补偿、Lambert、MIS 权重
     envmap.h    v0.3：Radiance .hdr（RGBE + RLE）加载、经纬映射、二维亮度 CDF 重要性采样
-    scene.h     相机（薄透镜景深）、面积光源、环境光、MIS 路径追踪积分器、四个场景
-    main.cpp    CLI、分层采样、火萤钳制、曝光与 ACES/Reinhard 色调映射、PPM 输出
+    scene.h     相机（薄透镜景深）、面积光源、环境光、MIS 路径追踪积分器、
+                光迹追踪（光源子路径 + 相机连接 + tent splat 滤波）、五个场景
+    main.cpp    CLI、分层采样、光迹缓冲、火萤钳制、曝光与 ACES/Reinhard 色调映射、PPM 输出
   scripts/
     build.sh           编译（g++ -O3 -std=c++17 -fopenmp）
     make_env_hdr.py    生成程序化日落 HDR 环境贴图（numpy，RGBE + RLE 写出）
-    render_examples.sh 编译 + 渲染全部示例（showcase / DOF / cornell / studio / MIS 对比 / sunset / 环境采样对比）
+    render_examples.sh 编译 + 渲染全部示例（showcase / DOF / cornell / studio / MIS 对比 / sunset / 环境采样对比 / caustic 焦散对比）
     ppm_to_png.py      PPM→PNG（需要 Pillow）
   results/             渲染结果（.png）
   build/pt             可执行文件
@@ -50,12 +66,14 @@ path-tracing/
 
 ```bash
 cd path-tracing
-bash scripts/render_examples.sh     # 编译 + 渲染全部示例（80 核约 8 分钟）
+bash scripts/render_examples.sh     # 编译 + 渲染全部示例（80 线程约 12 分钟）
 
 # 快速试渲（低采样，几秒出图）
+./build/pt --scene caustic  --width 400 --height 300 --spp 64 --out /tmp/c.ppm
+./build/pt --scene caustic  --width 400 --height 300 --spp 64 --no-lt --out /tmp/c_nolt.ppm
 ./build/pt --scene showcase --width 400 --height 300 --spp 64 --out /tmp/s.ppm
 ./build/pt --scene sunset   --width 400 --height 300 --spp 100 --out /tmp/sun.ppm
-./build/pt --scene cornell  --width 320 --height 240 --spp 64 --out /tmp/c.ppm
+./build/pt --scene cornell  --width 320 --height 240 --spp 64 --out /tmp/cor.ppm
 ./build/pt --scene showcase --width 800 --height 600 --spp 400 --aperture 0.14 --focus 5.65 --out /tmp/dof.ppm
 python3 scripts/ppm_to_png.py /tmp/s.ppm /tmp/s.png
 
@@ -65,20 +83,24 @@ python3 scripts/make_env_hdr.py ../assets/sky_sunset.hdr
 
 | 参数 | 说明 |
 |---|---|
-| `--scene cornell\|studio\|showcase\|sunset` | 场景（showcase：GGX 展台 + 程序化天空 + 面光源；sunset：同一展台 + 日落 HDR 环境光，无面光源） |
+| `--scene cornell\|studio\|showcase\|sunset\|caustic` | 场景（showcase：GGX 展台 + 程序化天空 + 面光源；sunset：同一展台 + 日落 HDR 环境光，无面光源；caustic：镜面焦散 + 玻璃球焦散） |
 | `--mesh <obj>` | studio 场景的 OBJ 网格（默认 `../assets/wrench_lowpoly.obj`） |
 | `--env <hdr>` | 指定 Radiance `.hdr` 环境贴图（sunset 默认 `../assets/sky_sunset.hdr`；其它场景会用它替代背景） |
 | `--env-uniform` | 环境光按均匀球面采样（对比重要性采样用，仍做 MIS） |
+| `--no-lt` | v0.4：关闭光迹追踪（纯 PT，焦散路径由 BSDF 采样估计，用于对比） |
+| `--lt-only` | v0.4：只输出光迹追踪的焦散贡献（调试 / 可视化） |
 | `--width` `--height` `--spp` | 分辨率与每像素采样数（自动取 n×n 分层） |
 | `--max-depth` | 最大弹射深度，默认 8 |
-| `--clamp` | 单样本亮度上限，默认 10，`0` 关闭（见 §5 火萤） |
+| `--clamp` | 单样本亮度上限，默认 10，`0` 关闭（只作用于 PT 样本，见 §5 火萤） |
 | `--no-mis` | 关闭 MIS，退化为 NEE-only（用于对比） |
 | `--aperture` `--focus` | 薄透镜光圈半径（默认 0 = 针孔）与对焦距离（默认 0 = 自动取相机到 lookat 的距离） |
 | `--exposure` | 曝光倍数，默认 1.0 |
 | `--tonemap aces\|reinhard` | 色调映射，默认 ACES filmic（Narkowicz 近似） |
 | `--threads` `--out` | 线程数、输出 PPM 路径 |
 
-## 3. 实现要点（v0.3）
+> 景深（`--aperture > 0`）时相机连接不成立，光迹追踪自动关闭；没有可采样光源（无面光源且无 HDR）时同样关闭。
+
+## 3. 实现要点（v0.4）
 
 ### 3.1 MIS：光源采样 + BSDF 采样的平衡启发式
 
@@ -162,6 +184,48 @@ showcase 场景用它做柔和的天光；程序化天空不做重要性采样�
 - **抗锯齿**：每像素 n×n 分层抖动采样（`spp = n²`）
 - **色调映射**：曝光 → ACES filmic（`(x(2.51x+0.03))/(x(2.43x+0.59)+0.14)`）或 Reinhard → gamma 2.2，PPM(P6)
 
+### 3.8 分区式双向路径追踪：PT + 光迹追踪（v0.4）
+
+**动机**：「漫反射 → 镜面/玻璃 → 光源」的焦散路径（SDS：specular–diffuse–specular）在纯 PT 里只能靠 BSDF 采样
+「碰巧」打到光源：概率极低、单样本贡献 `emit × throughput ≈ 30–50`，是火萤和方差的主要来源（v0.1 起用 `--clamp` 压制）。
+v0.4 把这类路径交给从光源一侧出发的**光迹追踪（light tracing）**采样。
+
+**路径分区（穷尽且互斥）**：把相机路径写成 `相机 → v1 → v2 → … → v_{k−1} → 光源`（光源是最后一个顶点，逃逸到环境算光源在无穷远）。
+定义**焦散路径** = `v_{k−1}` 是 delta（镜面 / 玻璃）**且**路径里至少有一个非 delta 顶点**且** `v1` 不是 delta。
+
+- `trace()` 维护 `seen_nondelta`（是否见过非 delta 顶点）与 `first_delta`（`v1` 是否 delta）；命中光源或逃逸到环境时，
+  若 `prev_delta && seen_nondelta && !first_delta` 则 `w = 0`（丢弃），其余路径照旧由 PT 的 NEE + BSDF 采样 + MIS 估计。
+- `trace_light_path()` 从光源一侧生成「光源 → delta → … → 非 delta → 相机」：光源侧第一个命中点必须是 delta，
+  之后每个非 delta 顶点都尝试连到相机（`connect_to_camera`），并继续按 BSDF 弹射（可以多次漫反射后再连相机）。
+- 两条规则把路径空间切成互不相交的两半，合起来无偏（§4.5）。
+
+**光迹子路径采样**：
+- 面积光：位置 `y0` 在四边形上均匀（`pdf = 1/A`），方向在发光法线半球上余弦分布（`pdf = cosθ/π`），
+  初始权重 `beta = Le·cosθ / (pdf_pos·pdf_dir) = Le·π·A`（与方向无关）。
+- HDR 环境：方向 `d` 按 v0.3 的亮度 2D CDF 采样，`beta = Le(d)/pdf_ω(d)`，起点 `d·1e3`、方向 `−d`。
+- 同时有面光源和 HDR 时各以 1/2 概率选择、`beta ×2`；之后与 PT 相同的 BSDF 采样（Lambert / GGX / 镜面 / 玻璃）与俄罗斯轮盘。
+
+**相机连接（针孔）**：像素值写成相机方向的积分
+`pixel = (W·H/A) ∫_pixel L_i(C, ω) dω / cos³θ_cam`，`A = 4·half_w·half_h` 是 z = 1 处像平面的面积。
+光迹末端顶点 `p`（法线 `n`、BSDF `f_r`）对像素的贡献（与 PBRT `ConnectBDPT` 的 t = 1 连接等价）：
+
+```
+w_conn       = (W·H / A) / (cos³θ_cam · dist²)
+contribution = beta · f_r·cos(n, wi) · w_conn        （wi 指向相机，可见且落在画幅内时）
+```
+
+`cosθ_cam = −dot(normalize(p − C), cam.w)`，`dist = |p − C|`；可见性用 `occluded(..., skip_lights=false)`（光源面片同样遮挡）。
+推导：`dω = cos(n,wi)/dist² dA`，把对相机方向的积分换成对顶点位置的积分后，`pixel` 里恰好剩下 `(W·H/A)·f_r·cos/(cos³·dist²)`。
+解析验证见 §4.5.1。
+
+**splat 与归一化**：
+- 单条光迹的贡献量级 `~1e5`（∝ W·H），直接打进单像素会成为新的火萤 → 用归一化的 tent 重建滤波
+  （半径 2 像素，`k = (1−|dx|/2)(1−|dy|/2)/4`，Σk = 1）分散到 4×4 像素，模糊约 1 像素，仍无偏。
+- 每个线程一份 `W×H` 的 LT 缓冲（80 线程 × 800×600 × 24 B ≈ 0.9 GB），最后归约；每个像素样本追踪一条光迹，
+  所以总光迹数 = `W·H·spp`，输出时 LT 缓冲先除以 `W·H`，再和 PT 累加器一起除以 `spp`。
+- 代价：caustic 场景 800×600 / 2025 spp，`--no-lt` 118 s → PT+LT 187 s（1.58×）。
+- 景深（`--aperture > 0`）时相机连接不成立，自动关闭光迹追踪；没有可采样光源时同样关闭。
+
 ## 4. 验证
 
 ### 4.1 BSDF 白炉测试（采样估计 vs 均匀半球积分）
@@ -231,7 +295,85 @@ Cornell box（400×300，256 spp）全图均值差 +0.53%、后墙方差比 1.24
   0.5220 → 0.5247 → 0.5268（已收敛）。结论：MIS 用 BSDF 采样接管了这些光滑反射路径，是这里正确且高效的选择。
 - 默认渲染（800×600，2025 spp）带 `--clamp 10` 抑制残余火萤，对比图用 `--clamp 0` 看估计器本身。
 
+### 4.5 分区式 BDPT 验证（v0.4）
+
+#### 4.5.1 解析对照：45° 斜镜把顶灯反射到侧墙
+
+一个可以手算的场景（`/tmp` 测试程序，不进仓库）：顶灯 `(0, 3, 0)` 朝下（emit 70，0.36×0.36），
+45° 理想镜面（中心 `(0, 1.5, 0)`，法线 `(1, −1, 0)/√2`，反射率 0.94）把光反射到 `x = −2` 的漫反射墙（albedo 0.72），
+相机看向墙面中心 `(−2, 1.5, 0)`。墙点辐亮度 = 直接光（顶灯直射）+ 镜面像光（灯的镜像在 `(1.5, 1.5, 0)`），
+两者都对灯面积做 600×600 数值积分：direct 0.1596、caustic 0.1590、合计 0.3186。
+
+| 估计器（200×150，墙面中心 5×5 邻域） | 数值 | 参考 |
+|---|---|---|
+| PT（`use_lt=1`，丢弃焦散路径） | 0.1589 | direct 0.1596 |
+| LT（400 万条光迹，`--lt-only`） | 0.1598 | caustic 0.1590 |
+| PT + LT | 0.3187 | total 0.3186 |
+
+误差 < 0.5%（噪声内）。这个测试先于整图渲染：它把「光迹采样 + 镜面弹射 + 相机连接」的归一化单独钉死。
+
+#### 4.5.2 无偏性（caustic 场景，400×300，`--clamp 0`）
+
+| 区域 | `--no-lt` 均值（100 / 400 / 1600 spp） | PT+LT 均值（100 / 400 / 1600 spp） |
+|---|---|---|
+| 全图 | 0.0868 / 0.0867 / 0.0867 | 0.0867 / 0.0866 / 0.0867 |
+| 镜面焦散斑 | 0.1786 / 0.1791 / 0.1784 | 0.1788 / 0.1785 / 0.1787 |
+| 玻璃焦散环 | 0.9689 / 0.9584 / 0.9561 | 0.9578 / 0.9557 / 0.9568 |
+| 后墙 | 0.0441 / 0.0441 / 0.0443 | 0.0443 / 0.0442 / 0.0442 |
+
+两种估计器在各区域的均值一致（差异在噪声内）：分区不重复计数、不丢路径。
+
+#### 4.5.3 噪声（400×300，256 spp，`--clamp 0`，独立双渲染）
+
+RMS = rms((A − B)/√2)，线性亮度：
+
+| 区域 | `--no-lt` 均值 / RMS | PT+LT 均值 / RMS | 方差比 |
+|---|---|---|---|
+| 全图 | 0.0867 / 0.0384 | 0.0867 / 0.0220 | 3.0× |
+| 镜面焦散斑 | 0.1792 / 0.0540（30%） | 0.1786 / 0.0070（3.9%） | 59× |
+| 玻璃焦散环 | 0.9576 / 0.3345（35%） | 0.9562 / 0.0092（0.97%） | 1320× |
+| 玻璃球下缘（相机透过玻璃看灯，仍由 PT 负责） | 0.3462 / 0.2402 | 0.3502 / 0.1757 | 1.9× |
+| 后墙 | 0.0443 / 0.0072 | 0.0442 / 0.0029 | 6.2× |
+| 右前地面 | 0.0799 / 0.0076 | 0.0800 / 0.0033 | 5.3× |
+
+- 光迹追踪自己的噪声（`--lt-only`，同条件双渲染）：全图 0.0013、镜面焦散斑 0.0011、玻璃焦散环 0.0083——焦散几乎无噪。
+- PT+LT 的残余噪声主要来自仍由 PT 负责的「相机直接看到 delta 顶点」类路径（如镜面里映出的抛光金球再反射顶灯，
+  `first_delta = true`），这类路径用 `--clamp` 压制。
+- 后墙、右前地面的方差也降了 5–6×：`--no-lt` 时这些区域接收的间接焦散光（相机 → 墙 → 焦散地面 → 光源）同样是重尾路径。
+
+#### 4.5.4 结果与耗时（800×600 / 2025 spp，AutoDL 80 线程）
+
+| 渲染 | 时间 | 备注 |
+|---|---|---|
+| caustic（PT+LT，默认 `--clamp 10`） | 187 s | 焦散斑与玻璃焦散环干净 |
+| caustic `--no-lt` | 118 s | 同 spp 下焦散区仍有火萤（被 clamp 压制） |
+| caustic `--lt-only` | 42 s | 只含光迹贡献 |
+| cornell（v0.4 重渲染） | 79 s | 与 v0.3 结果平均绝对差 1.7/255，火萤更少 |
+| studio_wrench（v0.4 重渲染） | 88 s | 与 v0.3 结果平均绝对差 0.5/255 |
+
 ## 5. 调试记录
+
+### v0.4
+
+1. **光迹追踪恒为 0（灯面片自遮挡）**
+   第一版 `trace_light_path` 的光线起点为 `lp + light.normal·eps`（eps = 1e-4），方向在发光半球内。
+   与灯面片的交点 `t = eps/cosθ ≥ eps` 正好落进 `[tmin, tmax] = [eps, ∞)` → 重新打中灯面片自己 → 直接 return。
+   解析场景里 LT 恒为 0 才暴露出来。修复：光迹起点偏移改为 `1e-3`（10·eps）。
+2. **LT 归一化漏除 `W·H`（焦散亮 19200 倍）**
+   解析场景里 PT 0.1589 / LT 0.1586 / 参考 0.1590——公式是对的；但整图渲染 caustic 场景时 `--lt-only` 全图均值 167.7
+   （应为 0.01 量级）。根因：光迹在每个像素样本里都追踪一次（总光迹数 `W·H·spp`），`main.cpp` 却只除以 `spp`，
+   多乘了 `W·H = 19200`。修复：输出时 LT 缓冲先除以 `W·H`。修复后 `--lt-only` 全图 0.0087，`--no-lt` 0.0926 vs PT+LT 0.1013。
+3. **splat 火萤（单条光迹 ~1e5）**
+   光迹连接的贡献 `beta·fcos·w_conn` 里 `w_conn ∝ W·H`，单条光迹 1e5 量级直接打进单像素 → 图上出现白点。
+   修复：归一化 tent 重建滤波（半径 2 像素，4×4 像素，Σk = 1），单条光迹的方差降 16 倍、模糊约 1 像素，无偏（解析对照仍 0.1598）。
+4. **caustic 场景构图迭代**
+   第一版镜面法线 = 二分「镜面→灯」与「镜面→地面目标点」，相机在镜中看到的是左侧红墙（一块红色面板），
+   而且镜中映出的内容不可控；把顶灯降到 y = 2.2（画外）后镜面法线更朝向相机，可以映出玻璃球；
+   镜面缩到 0.32 m 让地面焦散斑更集中（斑大小 ≈ 镜面尺寸 × dist(L→T)/dist(L→M)）；墙面加高到 4.5 避免镜中映出背景黑边。
+5. **噪声统计程序里 `--no-lt` 没同步 `sc.use_lt`**
+   线性统计程序把 `use_lt` 当成「是否调用 trace_light_path」，却忘了同时设置 `sc.use_lt`（`trace()` 的焦散丢弃开关），
+   导致「--no-lt」实际是「丢弃焦散且不追踪光迹」→ 玻璃焦散区均值 0.087 vs PT+LT 0.53。修复：`render()` 开头 `sc.use_lt = use_lt`；
+   修复后两模式均值一致（0.5294 vs 0.5279）。
 
 ### v0.3
 
@@ -274,7 +416,7 @@ Cornell box（400×300，256 spp）全图均值差 +0.53%、后墙方差比 1.24
    修复后地面噪声 std 从 0.018 降到 0.002（1024 spp）。
 9. **焦散火萤（diffuse → metal/glass → light）**
    单样本贡献 `emit × throughput ≈ 30–40`，0.04% 的样本贡献了几乎全部方差（std 0.60）。
-   处理：按亮度比例钳制（`--clamp`，默认 10），偏差 <1%；彻底解决要上 BDPT / 光子映射。
+   处理：按亮度比例钳制（`--clamp`，默认 10），偏差 <1%；v0.4 起这类路径改由光迹追踪采样（§3.8）。
 
 > 诊断方法：写一个只采样单个像素几万次的小程序，打印分位数和超阈值样本比例，比盯图猜原因快得多。
 
@@ -288,11 +430,17 @@ Cornell box（400×300，256 spp）全图均值差 +0.53%、后墙方差比 1.24
 - [x] **Kulla–Conty 能量补偿**：方向反照率 LUT + 多次散射项，白色导体白炉回到 ≈ 1（§3.3、§4.1）。
 - [ ] **关掉火萤钳制**：`--clamp 0` 渲染 studio，观察玻璃球周围的亮斑，思考钳制的偏差与方差。
 - [ ] **方差定量测量**：选一块均匀区域（如后墙），画 std–spp 曲线，验证 1/√N 收敛。
-- [ ] **进阶**：实现 BDPT 或光子映射，消除 §5 的焦散火萤；或加纹理 / 法线贴图。
+- [x] **分区式 BDPT**：把焦散路径（漫反射 → 镜面/玻璃 → 光源）交给光迹追踪，用解析场景验证相机连接归一化，
+  并量化方差下降（§3.8、§4.5）。
+- [ ] **进阶**：完整 BDPT（顶点连接 + 多重重要性权重）或光子映射；或加纹理 / 法线贴图。
 
 ## 7. 已知限制与下一步
 
-- **焦散火萤**：`--clamp` 是有偏折中 → BDPT / 光子映射
+- **焦散**：分区式 BDPT 已把「光源 → delta → … → 非 delta → 相机」类焦散交给光迹追踪；「相机直接看到 delta 顶点」的路径
+  （如镜中映出的抛光金属再反射光源）仍由 PT 的 BSDF 采样估计，靠 `--clamp` 压制 → 完整 BDPT（顶点连接 + MIS）或光子映射
+- **相机连接只支持针孔相机**：`--aperture > 0` 时自动关闭光迹追踪
+- **splat 重建滤波**：tent 半径 2 像素，焦散边缘约有 1 像素模糊（归一化，无偏）
+- **光迹缓冲按线程分配** `W×H` 双精度缓冲：80 线程 × 800×600 约 0.9 GB，更大分辨率需要分块或原子累加
 - **电介质掠射角能量损失**：白色电介质 roughness 0.3 在 75° 为 0.946（导体已补偿，电介质未做）
 - **只支持一个矩形面积光**、无纹理 / 法线贴图、无球形光源 / 方向光
 - **环境贴图是等距柱状投影**，未做重要性采样重映射（太阳占约 40% 的采样概率，够用但不极致）
@@ -319,3 +467,5 @@ Cornell box（400×300，256 spp）全图均值差 +0.53%、后墙方差比 1.24
 - Greg Ward, *Real Pixels*, Graphics Gems II, 1991（Radiance RGBE 格式）
 - Kevin Beason, *smallpt*（99 行路径追踪器，结构与本项目 v0.1 接近）
 - Peter Shirley, *Ray Tracing: The Rest of Your Life*（Monte Carlo 与重要性采样入门）
+- PBRT 第 16 章 *Bidirectional Light Transport*（`BDPTIntegrator` / `ConnectBDPT`，本项目的「光迹子路径 + 相机连接」对应其中的 t = 1 连接）
+- Eric Veach, *Robust Monte Carlo Methods for Light Transport Simulation* 第 10 章（双向路径追踪的路径空间与 MIS 权重）
