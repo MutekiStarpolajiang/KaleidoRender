@@ -30,7 +30,10 @@ jobs:
           ./build/pt --scene showcase --width 160 --height 120 --spp 4 --no-mis --out /tmp/showcase_nomis.ppm
           ./build/pt --scene sunset --width 160 --height 120 --spp 4 --out /tmp/sunset.ppm
           ./build/pt --scene sunset --width 160 --height 120 --spp 4 --env-uniform --out /tmp/sunset_uni.ppm
-          test -s /tmp/cornell.ppm && test -s /tmp/studio.ppm && test -s /tmp/showcase.ppm && test -s /tmp/showcase_nomis.ppm && test -s /tmp/sunset.ppm && test -s /tmp/sunset_uni.ppm
+          ./build/pt --scene caustic --width 160 --height 120 --spp 4 --out /tmp/caustic.ppm
+          ./build/pt --scene caustic --width 160 --height 120 --spp 4 --no-lt --out /tmp/caustic_nolt.ppm
+          ./build/pt --scene caustic --width 160 --height 120 --spp 4 --lt-only --out /tmp/caustic_ltonly.ppm
+          test -s /tmp/cornell.ppm && test -s /tmp/studio.ppm && test -s /tmp/showcase.ppm && test -s /tmp/showcase_nomis.ppm && test -s /tmp/sunset.ppm && test -s /tmp/sunset_uni.ppm && test -s /tmp/caustic.ppm && test -s /tmp/caustic_nolt.ppm && test -s /tmp/caustic_ltonly.ppm
 
   python:
     name: Smoke-test differentiable rendering (CPU)

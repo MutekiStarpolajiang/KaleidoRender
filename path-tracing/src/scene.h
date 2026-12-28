@@ -1,5 +1,5 @@
 // 场景与 Monte Carlo 路径追踪积分器
-// v0.2：MIS（光源采样 + BSDF 采样平衡启发式）、GGX 微表面材质、程序化环境光、薄透镜景深
+// v0.4：PT + 光迹追踪（light tracing）分区式双向路径追踪——焦散路径（diffuse → delta → 光源）由光迹追踪采样
 #pragma once
 #include <vector>
 #include <string>
@@ -78,6 +78,8 @@ struct Scene {
     bool has_light = true;      // 场景是否有矩形面光源（决定是否做面光源 NEE）
     EnvMap env;                 // HDR 环境贴图（valid 时启用环境重要性采样 + MIS）
     bool env_uniform = false;   // --env-uniform：环境光按均匀球面采样（对比重要性采样用）
+    bool use_lt = true;         // v0.4：光迹追踪（焦散路径）；--no-lt 关闭
+    bool lt_only = false;       // --lt-only：只渲染光迹追踪的焦散贡献（调试 / 可视化）
 
     bool hit(const Ray& r, double tmin, double tmax, HitRecord& rec) const {
         bool any = false;
@@ -88,12 +90,14 @@ struct Scene {
         if (has_mesh)           { HitRecord tmp; if (mesh.intersect(r, tmin, best, tmp)) { best = tmp.t; rec = tmp; any = true; } }
         return any;
     }
-    bool occluded(const Ray& r, double tmin, double tmax) const {
+    // skip_lights=true：NEE 阴影射线用，光源面片本身不算遮挡（见 v0.1 调试记录）
+    // skip_lights=false：相机连接用，光源面片和其他物体一样会遮挡
+    bool occluded(const Ray& r, double tmin, double tmax, bool skip_lights = true) const {
         for (auto& s : spheres) { HitRecord tmp; if (s.intersect(r, tmin, tmax, tmp)) return true; }
         for (auto& p : planes)  { HitRecord tmp; if (p.intersect(r, tmin, tmax, tmp)) return true; }
         // 光源面片本身不算遮挡：阴影射线原点偏移 eps 后会比采样点早 eps/l.y 到达灯平面，
         // 若不跳过，t = dist - eps/l.y 恰好落在 [eps, dist-eps] 内，直接光会恒为 0。
-        for (auto& q : quads)   { if (mats[q.mat].type == MAT_LIGHT) continue; HitRecord tmp; if (q.intersect(r, tmin, tmax, tmp)) return true; }
+        for (auto& q : quads)   { if (skip_lights && mats[q.mat].type == MAT_LIGHT) continue; HitRecord tmp; if (q.intersect(r, tmin, tmax, tmp)) return true; }
         if (has_mesh)           { HitRecord tmp; if (mesh.intersect(r, tmin, tmax, tmp)) return true; }
         return false;
     }
@@ -141,6 +145,8 @@ struct Scene {
     }
 
     // 迭代式路径追踪：NEE + BSDF 采样，用平衡启发式做 MIS
+    // v0.4：焦散路径（相机子路径含非 delta 顶点且以 delta 顶点接到光源，即 diffuse → delta → light）
+    //       在这里丢弃（w = 0），交给 trace_light_path 从光源一侧采样——两者按路径类型分区，无重复计数
     Vec3 trace(const Ray& r0) const {
         Ray r = r0;
         Vec3 throughput(1, 1, 1);
@@ -150,6 +156,9 @@ struct Scene {
         bool prev_delta = true;
         double prev_pdf = 0.0;
         Vec3 prev_p(0, 0, 0);
+        // v0.4：路径分类状态——是否见过非 delta 顶点、第一个顶点 v1 是否 delta
+        bool seen_nondelta = false;
+        bool first_delta = false;
 
         for (int bounce = 0; bounce <= max_depth; ++bounce) {
             HitRecord rec;
@@ -165,6 +174,8 @@ struct Scene {
                         } else {
                             w = 0.0;   // NEE-only：环境光已由 NEE 采样，BSDF 逃逸不再重复计入
                         }
+                    } else if (use_lt && seen_nondelta && !first_delta) {
+                        w = 0.0;       // 焦散路径（diffuse → delta → 环境）：交给光迹追踪
                     }
                 }
                 radiance += throughput * Le * w;
@@ -182,6 +193,8 @@ struct Scene {
                     } else {
                         w = 0.0;
                     }
+                } else if (use_lt && seen_nondelta && !first_delta) {
+                    w = 0.0;           // 焦散路径（diffuse → delta → light）：交给光迹追踪
                 }
                 radiance += throughput * m.emit * w;
                 break;
@@ -190,6 +203,8 @@ struct Scene {
             Vec3 albedo = albedo_at(m, p);
             Vec3 wo = -r.d;
             bool delta_mat = (m.type == MAT_METAL || m.type == MAT_GLASS);
+            if (bounce == 0) first_delta = delta_mat;
+            if (!delta_mat) seen_nondelta = true;
 
             // ---- 直接光：面积光上采样一点（NEE），MIS 权重 w = p_light²/(p_light²+p_bsdf²) ----
             if (!delta_mat && has_light) {
@@ -261,6 +276,132 @@ struct Scene {
             }
         }
         return radiance;
+    }
+
+    // ================= v0.4：光迹追踪（light tracing）——焦散路径 =================
+    // 路径分类（相机 → v1 → … → v_{k-1} → 光源）：
+    //   焦散路径 = v_{k-1} 是 delta（镜面/玻璃）且路径含非 delta 顶点且 v1 非 delta
+    //   → PT 丢弃（trace 中 w = 0），由这里从光源一侧生成：light → delta → … → 非 delta → 相机
+    static bool is_delta(const Material& m) { return m.type == MAT_METAL || m.type == MAT_GLASS; }
+
+    // 相机连接（针孔相机）：把光迹子路径末端顶点 v 直接连到相机
+    // 推导（见 README §3.8）：像素值 = (WH/A) ∫_pixel L_i(C, ω) dω / cos³θ_cam，A = 4·half_w·half_h
+    //   contribution = beta · f_r·cos_v · (W·H / A) / (cos³θ_cam · dist²)   （可见且落在画幅内时）
+    void connect_to_camera(const Camera& cam, const Vec3& beta, const Vec3& p, const Vec3& n,
+                           const Material& m, const Vec3& albedo, const Vec3& wo,
+                           Vec3* buf, int W, int H) const {
+        Vec3 d = cam.lookfrom - p;
+        double dist2 = d.length2();
+        if (dist2 < 1e-12) return;
+        double dist = std::sqrt(dist2);
+        Vec3 wi = d / dist;
+        if (dot(n, wi) <= 0.0) return;
+        double pdf_dummy = 0.0;
+        Vec3 fcos = bsdf_eval(m, albedo, n, wo, wi, pdf_dummy);
+        if (fcos.x <= 0.0 && fcos.y <= 0.0 && fcos.z <= 0.0) return;
+        // 相机一侧：顶点在画幅上的投影
+        Vec3 dir = (p - cam.lookfrom) / dist;      // 相机 → 顶点
+        double cos_cam = -dot(dir, cam.w);         // 与相机前向（-w）的夹角余弦
+        if (cos_cam <= 1e-9) return;
+        double sx = 0.5 + dot(dir, cam.u) / (2.0 * cos_cam * cam.half_w);
+        double ty = 0.5 - dot(dir, cam.v) / (2.0 * cos_cam * cam.half_h);
+        if (sx < 0.0 || sx >= 1.0 || ty < 0.0 || ty >= 1.0) return;
+        const double eps = 1e-4;
+        if (occluded(Ray(p + n * eps, wi), eps, dist - eps, false)) return;
+        double A = 4.0 * cam.half_w * cam.half_h;
+        double w_conn = (double)W * (double)H / (A * cos_cam * cos_cam * cos_cam * dist2);
+        // 重建滤波（tent，半径 2 像素，归一化 Σk = 1）：单条光迹的 splat 权重 ~1e5，
+        // 直接打进单像素会变成火萤；分散到 4x4 像素后方差降 16 倍，模糊仅 ~1 像素，仍无偏
+        Vec3 contrib = beta * fcos * w_conn;
+        double fx = sx * W - 0.5, fy = ty * H - 0.5;      // 像素中心为整数坐标
+        int i0 = (int)std::floor(fx) - 1, j0 = (int)std::floor(fy) - 1;
+        for (int j = j0; j <= j0 + 3; ++j) {
+            double wy = 1.0 - std::fabs(j - fy) / 2.0;
+            if (wy <= 0.0 || j < 0 || j >= H) continue;
+            for (int i = i0; i <= i0 + 3; ++i) {
+                double wx = 1.0 - std::fabs(i - fx) / 2.0;
+                if (wx <= 0.0 || i < 0 || i >= W) continue;
+                buf[(size_t)j * W + i] += contrib * (wx * wy * 0.25);
+            }
+        }
+    }
+
+    // 追踪一条光迹子路径（每个像素样本调用一次），贡献 splat 进 buf（每线程一份；总光迹数 = W·H·spp）
+    void trace_light_path(const Camera& cam, Vec3* buf, int W, int H) const {
+        if (cam.aperture > 0.0) return;                 // 相机连接目前只支持针孔相机
+        bool has_env = env.valid();
+        if (!has_env && !has_light) return;
+        const double eps = 1e-4;
+        bool pick_env = has_env && (!has_light || rand01() < 0.5);
+        double w_choice = (has_env && has_light) ? 2.0 : 1.0;
+        Vec3 beta(0, 0, 0);
+        Ray r(Vec3(0, 0, 0), Vec3(0, 0, -1));
+        if (pick_env) {
+            // 环境光：方向 d 按亮度重要性采样（d 指向天空，光沿 -d 传播）
+            double pdf_dir = 0.0;
+            Vec3 d = env.sample(rand01(), rand01(), pdf_dir);
+            if (pdf_dir <= 0.0) return;
+            Vec3 Le = env.eval(d);
+            if (Le.length2() <= 0.0) return;
+            beta = Le / pdf_dir * w_choice;
+            r = Ray(d * 1e3, -d);
+        } else {
+            // 面积光：均匀取点 + 按余弦分布在发光法线半球上取方向
+            Vec3 lp = light.sample_point();
+            Vec3 wi = ONB(light.normal).local_to_world(cosine_hemisphere());
+            // beta = Le·cos / (pdf_pos · pdf_dir)，pdf_pos = 1/area，pdf_dir = cos/π
+            beta = light.emit * (M_PI * light.area) * w_choice;
+            // 起点偏移要大于 tmin：偏移 eps 时 t = eps/cosθ 会落进 [eps, …] 重新打中灯面片自己
+            r = Ray(lp + light.normal * 1e-3, wi);
+        }
+        HitRecord rec;
+        if (!hit(r, eps, 1e30, rec)) return;
+        if (mats[rec.mat].type == MAT_LIGHT) return;
+        if (!is_delta(mats[rec.mat])) return;   // 光源侧第一个顶点必须是 delta，否则不是焦散路径（PT 负责）
+
+        for (int depth = 1; depth <= max_depth; ++depth) {
+            const Material& m = mats[rec.mat];
+            Vec3 p = rec.p, n = rec.n;
+            Vec3 wo = -r.d;
+            Vec3 albedo = albedo_at(m, p);
+            if (!is_delta(m)) connect_to_camera(cam, beta, p, n, m, albedo, wo, buf, W, H);
+            BSDFSample s;
+            if (m.type == MAT_DIFFUSE || m.type == MAT_CHECKER) {
+                s = bsdf_sample_lambert(albedo, n);
+            } else if (m.type == MAT_ROUGH) {
+                s = bsdf_sample_rough(m, albedo, n, wo);
+            } else if (m.type == MAT_METAL) {
+                Vec3 dir = normalize(reflect(r.d, n)) + random_unit_vector() * m.fuzz;
+                if (dot(dir, n) <= 0) break;
+                s.dir = dir; s.weight = albedo; s.delta = true;
+            } else if (m.type == MAT_GLASS) {
+                double eta_ratio = rec.front ? (1.0 / m.ior) : m.ior;
+                double cos_theta = std::min(dot(-r.d, n), 1.0);
+                double sin_theta = std::sqrt(std::max(0.0, 1.0 - cos_theta * cos_theta));
+                if (eta_ratio * sin_theta > 1.0) {
+                    s.dir = reflect(r.d, n);
+                } else {
+                    double r0 = (1.0 - m.ior) / (1.0 + m.ior); r0 *= r0;
+                    double fresnel = r0 + (1.0 - r0) * std::pow(1.0 - cos_theta, 5.0);
+                    if (rand01() < fresnel) s.dir = reflect(r.d, n);
+                    else s.dir = normalize(refract(r.d, n, eta_ratio));
+                }
+                s.weight = albedo; s.delta = true;
+            } else {
+                break;
+            }
+            if (s.weight.length2() <= 0.0) break;
+            beta = beta * s.weight;
+            // 俄罗斯轮盘（第 3 次弹射后，无偏）
+            if (depth >= 3) {
+                double q = std::min(0.95, std::max(0.05, std::max({beta.x, beta.y, beta.z})));
+                if (rand01() > q) break;
+                beta = beta / q;
+            }
+            r = Ray(p + n * (dot(s.dir, n) >= 0 ? eps : -eps), s.dir);
+            if (!hit(r, eps, 1e30, rec)) break;
+            if (mats[rec.mat].type == MAT_LIGHT) break;
+        }
     }
 };
 
@@ -410,5 +551,45 @@ inline Scene build_sunset(const std::string& envpath) {
         double x = -1.72 + 0.86 * i;
         sc.spheres.emplace_back(Vec3(x, 0.40, -0.20), 0.40, 1 + i);
     }
+    return sc;
+}
+
+// ---------- 场景 5：焦散（v0.4）——平面镜把顶灯的光反射到地面 + 玻璃球折射焦散 ----------
+// 典型 SDS 路径（diffuse → specular → light）：地面光斑、玻璃球周围的焦散环
+inline Scene build_caustic() {
+    Scene sc;
+    sc.mats = {
+        {MAT_DIFFUSE, {0.72, 0.72, 0.70}},      // 0 地面
+        {MAT_DIFFUSE, {0.50, 0.50, 0.52}},      // 1 后墙
+        {MAT_DIFFUSE, {0.60, 0.16, 0.12}},      // 2 左墙（红）
+        {MAT_DIFFUSE, {0.16, 0.45, 0.20}},      // 3 右墙（绿）
+        {MAT_GLASS,   {1.0, 1.0, 1.0}, {0, 0, 0}, {0, 0, 0}, 0.0, 1.5},  // 4 玻璃球
+        {MAT_METAL,   {0.94, 0.94, 0.94}, {0, 0, 0}, {0, 0, 0}, 0.0},    // 5 平面镜（理想镜面）
+        {MAT_DIFFUSE, {0.78, 0.14, 0.10}},      // 6 红球
+        make_rough({1.00, 0.77, 0.34}, 0.08, 1.0),  // 7 抛光金
+        {MAT_LIGHT,   {0, 0, 0}, {0, 0, 0}, {50.0, 50.0, 50.0}},  // 8 顶灯
+    };
+    sc.background = {0.005, 0.005, 0.008};
+    sc.planes.emplace_back(Vec3(0, 0, 0), Vec3(0, 1, 0), 0);
+    sc.quads.emplace_back(Vec3(-3.0, 0, -2.4), Vec3(6.0, 0, 0), Vec3(0, 4.5, 0), 1);   // 后墙
+    sc.quads.emplace_back(Vec3(-3.0, 0, -2.4), Vec3(0, 4.5, 0), Vec3(0, 0, 7.0), 2);   // 左墙 x = -3
+    sc.quads.emplace_back(Vec3( 3.0, 0, -2.4), Vec3(0, 0, 7.0), Vec3(0, 4.5, 0), 3);   // 右墙 x = +3
+    sc.light.center = {-0.9, 2.2, 0.3};
+    sc.light.u = {0.18, 0, 0};
+    sc.light.v = {0, 0, 0.18};
+    sc.light.emit = {50.0, 50.0, 50.0};
+    sc.light.init();
+    sc.quads.emplace_back(sc.light.center - sc.light.u - sc.light.v, sc.light.u * 2, sc.light.v * 2, 8);
+    // 平面镜：法线 = normalize(normalize(L − M) + normalize(T − M))，把顶灯的光反射到地面 T 点
+    Vec3 Lc = sc.light.center, M(0.0, 1.4, -0.4), T(0.5, 0.0, 0.6);
+    Vec3 n = normalize(normalize(Lc - M) + normalize(T - M));
+    Vec3 t1 = normalize(cross(n, Vec3(0, 1, 0)));
+    Vec3 t2 = cross(n, t1);
+    double hs = 0.16;   // 小镜面：地面焦散斑更集中（斑大小 ≈ 镜面尺寸 × dist(L→T)/dist(L→M)）
+    sc.quads.emplace_back(M - t1 * hs - t2 * hs, t1 * (2.0 * hs), t2 * (2.0 * hs), 5);
+    // 玻璃球（折射焦散）、红球、金球
+    sc.spheres.emplace_back(Vec3(-0.85, 0.45, 0.75), 0.45, 4);
+    sc.spheres.emplace_back(Vec3(0.0, 0.32, -0.9), 0.32, 6);
+    sc.spheres.emplace_back(Vec3(1.55, 0.35, -0.6), 0.35, 7);
     return sc;
 }

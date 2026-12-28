@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 编译 + 渲染全部示例场景并转 PNG
 # 输出：showcase / showcase_dof / cornell / studio_wrench / mis_on / mis_off /
-#       sunset / env_mis / env_uniform / env_nee_only
+#       sunset / env_mis / env_uniform / env_nee_only /
+#       caustic / caustic_nolt / caustic_ltonly / caustic_noise_nolt / caustic_noise_lt
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PY=${PYTHON:-python3}
@@ -44,3 +45,19 @@ $PY scripts/ppm_to_png.py results/sunset.ppm results/sunset.png
 $PY scripts/ppm_to_png.py results/env_mis.ppm results/env_mis.png
 $PY scripts/ppm_to_png.py results/env_uniform.ppm results/env_uniform.png
 $PY scripts/ppm_to_png.py results/env_nee_only.ppm results/env_nee_only.png
+
+# ---- v0.4：焦散场景（PT + 光迹追踪分区式 BDPT）----
+# 默认：PT+LT（800×600，2025 spp，clamp 10）
+./build/pt --scene caustic --width 800 --height 600 --spp 2025 --out results/caustic.ppm
+$PY scripts/ppm_to_png.py results/caustic.ppm results/caustic.png
+# 对照：纯 PT（焦散由 BSDF 采样估计）
+./build/pt --scene caustic --width 800 --height 600 --spp 2025 --no-lt --out results/caustic_nolt.ppm
+$PY scripts/ppm_to_png.py results/caustic_nolt.ppm results/caustic_nolt.png
+# 只显示光迹追踪的焦散贡献
+./build/pt --scene caustic --width 800 --height 600 --spp 2025 --lt-only --out results/caustic_ltonly.ppm
+$PY scripts/ppm_to_png.py results/caustic_ltonly.ppm results/caustic_ltonly.png
+# 噪声对比（400×300，256 spp，clamp 0）：--no-lt vs PT+LT
+./build/pt --scene caustic --width 400 --height 300 --spp 256 --clamp 0 --no-lt --out results/caustic_noise_nolt.ppm
+./build/pt --scene caustic --width 400 --height 300 --spp 256 --clamp 0 --out results/caustic_noise_lt.ppm
+$PY scripts/ppm_to_png.py results/caustic_noise_nolt.ppm results/caustic_noise_nolt.png
+$PY scripts/ppm_to_png.py results/caustic_noise_lt.ppm results/caustic_noise_lt.png
