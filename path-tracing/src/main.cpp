@@ -1,6 +1,6 @@
 // Monte Carlo 路径追踪器（C++17 + OpenMP）
-// v0.2：MIS + GGX 微表面 + 环境光 + 景深 + ACES 色调映射
-// 用法: pt --scene cornell|studio|showcase [--mesh obj] --width 640 --height 480 --spp 256 --out out.ppm
+// v0.3：MIS + GGX（Kulla–Conty 多次散射补偿）+ HDR 环境贴图重要性采样 + 景深 + ACES 色调映射
+// 用法: pt --scene cornell|studio|showcase|sunset [--mesh obj] [--env x.hdr] --width 640 --height 480 --spp 256 --out out.ppm
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -18,11 +18,11 @@ static double tonemap_aces(double x) {
 }
 
 int main(int argc, char** argv) {
-    std::string scene_name = "cornell", mesh_path = "", out = "out.ppm", tonemap = "aces";
+    std::string scene_name = "cornell", mesh_path = "", out = "out.ppm", tonemap = "aces", env_path = "";
     int W = 640, H = 480, spp = 256, threads = omp_get_max_threads(), max_depth = 8;
     double clamp_val = 10.0;   // 单样本亮度上限（<=0 关闭），抑制焦散火萤
     double exposure = 1.0, aperture = 0.0, focus = 0.0;
-    bool use_mis = true;
+    bool use_mis = true, env_uniform = false;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() { return (i + 1 < argc) ? argv[++i] : ""; };
@@ -38,19 +38,29 @@ int main(int argc, char** argv) {
         else if (a == "--focus") focus = std::atof(next());
         else if (a == "--tonemap") tonemap = next();
         else if (a == "--no-mis") use_mis = false;
+        else if (a == "--env") env_path = next();
+        else if (a == "--env-uniform") env_uniform = true;
         else if (a == "--threads") threads = std::atoi(next());
         else if (a == "--out") out = next();
     }
     Scene sc;
     if (scene_name == "studio") sc = build_studio(mesh_path);
     else if (scene_name == "showcase") sc = build_showcase();
+    else if (scene_name == "sunset") sc = build_sunset(env_path.empty() ? "../assets/sky_sunset.hdr" : env_path);
     else sc = build_cornell();
+    if (scene_name != "sunset" && !env_path.empty()) {
+        // 任意场景都可以用 --env 指定 HDR 环境贴图（替代背景 / 程序化天空）
+        HDRImage hdr;
+        if (load_hdr(env_path, hdr)) { sc.env.img = std::move(hdr); sc.env.build(); }
+        else std::fprintf(stderr, "[warn] 无法加载 HDR 环境贴图 %s\n", env_path.c_str());
+    }
     sc.max_depth = max_depth;
     sc.use_mis = use_mis;
+    sc.env_uniform = env_uniform;
     Camera cam;
     if (scene_name == "studio") {
         cam.lookfrom = {0.0, 1.25, 3.6}; cam.lookat = {0.0, 0.68, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 38.0;
-    } else if (scene_name == "showcase") {
+    } else if (scene_name == "showcase" || scene_name == "sunset") {
         cam.lookfrom = {0.0, 1.45, 5.4}; cam.lookat = {0.0, 0.62, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 33.0;
     } else {
         cam.lookfrom = {0.0, 1.0, 3.4}; cam.lookat = {0.0, 1.0, 0.0}; cam.vup = {0, 1, 0}; cam.vfov = 40.0;
@@ -99,8 +109,9 @@ int main(int argc, char** argv) {
     std::fprintf(f, "P6\n%d %d\n255\n", W, H);
     std::fwrite(img.data(), 1, img.size(), f);
     std::fclose(f);
-    std::printf("scene=%s %dx%d spp=%d (%dx%d) max_depth=%d clamp=%.1f mis=%d aperture=%.3f exposure=%.2f tonemap=%s threads=%d time=%.2fs -> %s\n",
-                scene_name.c_str(), W, H, n * n, n, n, max_depth, clamp_val, (int)use_mis, aperture, exposure,
-                tonemap.c_str(), threads, sec, out.c_str());
+    std::printf("scene=%s %dx%d spp=%d (%dx%d) max_depth=%d clamp=%.1f mis=%d env=%s%s aperture=%.3f exposure=%.2f tonemap=%s threads=%d time=%.2fs -> %s\n",
+                scene_name.c_str(), W, H, n * n, n, n, max_depth, clamp_val, (int)use_mis,
+                sc.env.valid() ? "hdr" : (sc.use_env ? "sky" : "none"), env_uniform ? "(uniform)" : "",
+                aperture, exposure, tonemap.c_str(), threads, sec, out.c_str());
     return 0;
 }

@@ -4,11 +4,13 @@
 #include <vector>
 #include <string>
 #include <cmath>
+#include <cstdio>
 #include "vec3.h"
 #include "rng.h"
 #include "ray.h"
 #include "hittable.h"
 #include "bsdf.h"
+#include "envmap.h"
 
 struct Camera {
     Vec3 lookfrom, lookat, vup;
@@ -73,6 +75,9 @@ struct Scene {
     double env_intensity = 1.0;
 
     bool use_mis = true;   // --no-mis 可关掉 MIS 做对比
+    bool has_light = true;      // 场景是否有矩形面光源（决定是否做面光源 NEE）
+    EnvMap env;                 // HDR 环境贴图（valid 时启用环境重要性采样 + MIS）
+    bool env_uniform = false;   // --env-uniform：环境光按均匀球面采样（对比重要性采样用）
 
     bool hit(const Ray& r, double tmin, double tmax, HitRecord& rec) const {
         bool any = false;
@@ -149,7 +154,20 @@ struct Scene {
         for (int bounce = 0; bounce <= max_depth; ++bounce) {
             HitRecord rec;
             if (!hit(r, eps, 1e30, rec)) {
-                radiance += throughput * (use_env ? env_radiance(r.d) : background);
+                Vec3 Le = use_env ? env_radiance(r.d) : background;
+                double w = 1.0;
+                if (env.valid()) {
+                    Le = env.eval(r.d);
+                    if (!prev_delta) {
+                        if (use_mis) {
+                            double pdf_env = env_uniform ? (1.0 / (4.0 * M_PI)) : env.pdf(r.d);
+                            w = power_heuristic(prev_pdf, pdf_env);
+                        } else {
+                            w = 0.0;   // NEE-only：环境光已由 NEE 采样，BSDF 逃逸不再重复计入
+                        }
+                    }
+                }
+                radiance += throughput * Le * w;
                 break;
             }
             const Material& m = mats[rec.mat];
@@ -174,7 +192,7 @@ struct Scene {
             bool delta_mat = (m.type == MAT_METAL || m.type == MAT_GLASS);
 
             // ---- 直接光：面积光上采样一点（NEE），MIS 权重 w = p_light²/(p_light²+p_bsdf²) ----
-            if (!delta_mat) {
+            if (!delta_mat && has_light) {
                 Vec3 lp = light.sample_point();
                 Vec3 toL = lp - p;
                 double dist2 = toL.length2(), dist = std::sqrt(dist2);
@@ -187,6 +205,20 @@ struct Scene {
                     Vec3 fcos = bsdf_eval(m, albedo, n, wo, l, pdf_bsdf);
                     double w = use_mis ? power_heuristic(pdf_light, pdf_bsdf) : 1.0;
                     radiance += throughput * fcos * light.emit * (w / pdf_light);
+                }
+            }
+
+            // ---- 环境光：HDR 贴图按亮度重要性采样（或 --env-uniform 均匀球面）+ MIS ----
+            if (!delta_mat && env.valid()) {
+                Vec3 l; double pdf_env = 0.0;
+                if (env_uniform) { l = random_unit_vector(); pdf_env = 1.0 / (4.0 * M_PI); }
+                else l = env.sample(rand01(), rand01(), pdf_env);
+                double ndl = dot(n, l);
+                if (ndl > 0 && pdf_env > 0 && !occluded(Ray(p + n * eps, l), eps, 1e30)) {
+                    double pdf_bsdf = 0.0;
+                    Vec3 fcos = bsdf_eval(m, albedo, n, wo, l, pdf_bsdf);
+                    double w = use_mis ? power_heuristic(pdf_env, pdf_bsdf) : 1.0;
+                    radiance += throughput * fcos * env.eval(l) * (w / pdf_env);
                 }
             }
 
@@ -342,5 +374,41 @@ inline Scene build_showcase() {
     sc.light.emit = {35.0, 35.0, 35.0};
     sc.light.init();
     sc.quads.emplace_back(sc.light.center - sc.light.u - sc.light.v, sc.light.u * 2, sc.light.v * 2, 6);
+    return sc;
+}
+
+// ---------- 场景 4：日落 HDR 环境光（无面光源；环境重要性采样 + MIS） ----------
+inline Scene build_sunset(const std::string& envpath) {
+    Scene sc;
+    Material floor = make_rough({0.55, 0.55, 0.57}, 0.15, 0.0);
+    floor.albedo2 = {0.18, 0.18, 0.20};
+    floor.use_checker = 1;
+    floor.checker_scale = 0.7;
+    sc.mats = {
+        floor,                                      // 0 光滑棋盘格地面
+        make_rough({1.00, 0.77, 0.34}, 0.05, 1.0),  // 1 抛光金
+        make_rough({0.95, 0.64, 0.54}, 0.25, 1.0),  // 2 拉丝铜
+        make_rough({0.78, 0.12, 0.10}, 0.20, 0.0),  // 3 红色塑料
+        make_rough({0.10, 0.30, 0.75}, 0.10, 0.0),  // 4 蓝色高光塑料
+        make_rough({0.92, 0.92, 0.94}, 0.50, 1.0),  // 5 粗铬
+    };
+    sc.has_light = false;
+    sc.use_env = false;
+    HDRImage hdr;
+    if (load_hdr(envpath, hdr)) {
+        sc.env.img = std::move(hdr);
+        sc.env.build();
+    } else {
+        std::fprintf(stderr, "[warn] 无法加载 HDR 环境贴图 %s，退回程序化天空\n", envpath.c_str());
+        sc.use_env = true;
+        sc.env_horizon = {1.1, 0.6, 0.3};
+        sc.env_zenith  = {0.10, 0.16, 0.38};
+        sc.env_ground  = {0.03, 0.025, 0.02};
+    }
+    sc.planes.emplace_back(Vec3(0, 0, 0), Vec3(0, 1, 0), 0);
+    for (int i = 0; i < 5; ++i) {
+        double x = -1.72 + 0.86 * i;
+        sc.spheres.emplace_back(Vec3(x, 0.40, -0.20), 0.40, 1 + i);
+    }
     return sc;
 }
