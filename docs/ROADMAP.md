@@ -9,20 +9,24 @@
 - [x] differentiable-rendering：可微软光栅化 + 6-DoF 位姿优化 + 顶点形状优化
 - [x] CI：C++ 编译 + 冒烟渲染 + Python 训练冒烟
 
-## v0.2 — 采样与相机
+## v0.2 — 采样、材质与相机（2026-12-28）
 
-- [ ] path-tracing：MIS（光源采样 + BSDF 采样的平衡启发式），对比同 spp 方差
-- [ ] path-tracing：薄透镜景深（`Camera::ray` 加光圈半径 + 对焦平面）
+- [x] path-tracing：MIS（光源采样 + BSDF 采样的平衡启发式），对比同 spp 方差（金球 1.53×、全图 1.19×）
+- [x] path-tracing：薄透镜景深（`--aperture` / `--focus`）
+- [x] path-tracing：GGX 微表面材质（metallic-roughness、Fresnel 调制漫反射、白炉验证）
+- [x] path-tracing：程序化天空环境光、ACES 色调映射、showcase 材质展台场景
 - [ ] ray-tracing：景深 + 一个程序化纹理 / 条纹材质
 - [ ] 方差定量测量脚本：均匀区域 std–spp 曲线（验证 1/√N）
-- 验收：`docs/` 里给出 MIS 开/关的同 spp 对比图
+- 验收：`path-tracing/README.md` §4 给出 MIS 开/关的同 spp 对比图与噪声统计
 
 ## v0.3 — 更物理的光传输
 
 - [ ] 双向路径追踪 BDPT 或光子映射（消除 diffuse→metal→light 焦散火萤）
 - [ ] 体积介质：均匀介质 + 相函数（Henyey–Greenstein）+ delta tracking
-- [ ] 光源类型扩展：球形面光源、方向光、HDR 环境光
-- 验收：焦散场景在 `--clamp 0` 下无火萤且噪声显著低于 v0.1
+- [ ] 光源类型扩展：球形面光源、方向光、HDR 环境贴图 + 环境重要性采样（与 BSDF 采样做 MIS）
+- [ ] GGX 多次散射能量补偿（Kulla–Conty 方向反照率 LUT）
+- [ ] 纹理 / 法线贴图
+- 验收：焦散场景在 `--clamp 0` 下无火萤且噪声显著低于 v0.1；白色粗糙导体白炉反射率 ≈ 1
 
 ## v0.4 — 可微渲染进阶
 
@@ -42,5 +46,5 @@
 ## 长期
 
 - 光谱渲染（sRGB → spectrum）
-- GPU 版光栅化 / compute shader（参考 DreamRender 的演进路线：CPU → GPU）
-- 更多场景与材质（Disney BSDF、GGX、Kulla–Conty）
+- GPU 版路径追踪 / compute shader（参考 DreamRender 的演进路线：CPU → GPU）
+- 更多材质（Disney BSDF、各向异性 GGX、薄片/清漆层）

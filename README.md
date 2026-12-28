@@ -8,14 +8,14 @@
 
 一个用于学习图形学渲染管线的实验仓库：不用任何渲染库，从零实现
 ① **Whitted 光线追踪**（BVH / 软阴影 / 反射折射）、
-② **Monte Carlo 路径追踪**（NEE / 余弦采样 / 俄罗斯轮盘）、
+② **Monte Carlo 路径追踪渲染器**（MIS / GGX 微表面 / 环境光 / 景深 / ACES）、
 ③ **可微软光栅化**（6-DoF 位姿优化 / 顶点形状优化），
 并把可微渲染接到工业检测（CAD 轮廓对齐、6D 位姿）上。
 
 | 项目 | 核心内容 | 语言 | 运行环境 | 代表结果 |
 |---|---|---|---|---|
 | [`ray-tracing/`](ray-tracing) | Whitted 光线追踪、BVH、圆盘面光源软阴影、Lambert/Phong/金属/玻璃 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，16 spp，< 1 s |
-| [`path-tracing/`](path-tracing) | 渲染方程、NEE、余弦半球采样、俄罗斯轮盘、火萤钳制 | C++17 + OpenMP | `g++`，无第三方依赖 | 640×480，2025 spp，~1 分钟 |
+| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质、环境光、薄透镜景深、俄罗斯轮盘、ACES | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1.5 分钟 |
 | [`differentiable-rendering/`](differentiable-rendering) | 可微软光栅化、软轮廓 IoU、位姿/形状优化 | Python + PyTorch | `pip install torch matplotlib numpy` | 128×128，500 步，~25 s（GPU） |
 
 ## 效果展示
@@ -24,9 +24,17 @@
 |---|---|
 | ![classic](ray-tracing/results/classic.png) | ![mesh](ray-tracing/results/mesh_wrench.png) |
 
-| path-tracing：Cornell box | path-tracing：工作室 |
+| path-tracing：材质展台（GGX + 环境光） | path-tracing：薄透镜景深 |
+|---|---|
+| ![showcase](path-tracing/results/showcase.png) | ![showcase_dof](path-tracing/results/showcase_dof.png) |
+
+| path-tracing：Cornell box（MIS） | path-tracing：工作室 |
 |---|---|
 | ![cornell](path-tracing/results/cornell.png) | ![studio](path-tracing/results/studio_wrench.png) |
+
+| path-tracing：MIS 关（NEE-only） | path-tracing：MIS 开（同 spp） |
+|---|---|
+| ![mis_off](path-tracing/results/mis_off.png) | ![mis_on](path-tracing/results/mis_on.png) |
 
 | 可微渲染：位姿优化（22° → 1.35°，IoU 0.375 → 0.978） | 可微渲染：形状优化（IoU 0.64/0.69 → 0.995/0.996） |
 |---|---|
@@ -44,16 +52,20 @@
 - [ ] 景深（薄透镜相机）
 - [ ] 纹理映射 / 程序化纹理
 
-### path-tracing — Monte Carlo 路径追踪
+### path-tracing — Monte Carlo 路径追踪渲染器
 - [x] 迭代式路径追踪（throughput 累积，非递归），深度上限 8
 - [x] 直接光采样 NEE：矩形面积光采样，面积 pdf → 立体角 pdf（`pdf_solid = (1/area)·dist²/cos_light`）
 - [x] 余弦加权半球采样 + ONB 局部坐标系
-- [x] `last_specular` 标记：漫反射顶点跳过 BSDF 采样打到灯的发光，避免与 NEE 重复计数
-- [x] 俄罗斯轮盘（第 3 次弹射后，无偏）
-- [x] 火萤钳制（`--clamp`，按亮度比例压到上限，默认 10）
-- [x] 场景：Cornell box（漫反射球 + 玻璃球 + 金属球）、工作室（棋盘格地面 + CAD 网格 + 三球）
-- [ ] 多重重要性采样 MIS（平衡启发式）
-- [ ] 景深
+- [x] **MIS 多重重要性采样**：光源采样 + BSDF 采样，平衡启发式 `w = p²/(p²+q²)`；`--no-mis` 可退化对比
+- [x] **GGX 微表面材质**（metallic-roughness）：D / Smith G1 / Schlick Fresnel / 半向量采样、漫反射 `(1−F(cosθo))` 能量补偿
+- [x] **白炉验证**：BSDF 采样估计与均匀半球积分一致；白色电介质反射率 ≤ 1（0.946–1.000）
+- [x] **程序化天空环境光**（地平线 → 天顶渐变）
+- [x] **薄透镜景深**（`--aperture` / `--focus`）
+- [x] 俄罗斯轮盘（第 3 次弹射后，无偏）；火萤钳制（`--clamp`，默认 10）
+- [x] 色调映射：ACES filmic（默认）/ Reinhard
+- [x] 场景：Cornell box、工作室（棋盘格地面 + CAD 网格 + 三球）、材质展台 showcase（5 个 GGX 球 + 光滑棋盘格地面 + 环境光）
+- [ ] 环境光重要性采样 / HDR 环境贴图
+- [ ] GGX 多次散射能量补偿（Kulla–Conty）
 - [ ] 双向路径追踪 BDPT / 光子映射（消焦散火萤）
 - [ ] 体积介质（参与介质 + 相函数）
 - [ ] 光谱渲染
@@ -106,8 +118,9 @@ render-lab/
 cd ray-tracing && bash scripts/render_examples.sh     # 编译 + 渲染 classic 与 CAD 网格示例（需 python3 + Pillow 转 PNG）
 
 # 2) path-tracing（C++17 + OpenMP）
-cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 Cornell 与工作室（640×480，2025 spp，约 1–2 分钟）
-./build/pt --scene cornell --width 320 --height 240 --spp 64 --out /tmp/c.ppm   # 快速试渲
+cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 showcase / 景深 / Cornell / 工作室 / MIS 对比（80 核约 5 分钟）
+./build/pt --scene showcase --width 400 --height 300 --spp 64 --out /tmp/s.ppm   # 快速试渲
+./build/pt --scene showcase --aperture 0.14 --focus 5.65 --width 800 --height 600 --spp 400 --out /tmp/dof.ppm
 
 # 3) differentiable-rendering（PyTorch）
 cd differentiable-rendering && bash scripts/run_demo.sh   # 位姿优化 + 形状优化（GPU 约 1 分钟）

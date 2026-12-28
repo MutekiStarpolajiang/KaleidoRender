@@ -26,7 +26,9 @@ jobs:
           bash scripts/build.sh
           ./build/pt --scene cornell --width 160 --height 120 --spp 4 --out /tmp/cornell.ppm
           ./build/pt --scene studio --mesh ../assets/wrench_lowpoly.obj --width 160 --height 120 --spp 4 --out /tmp/studio.ppm
-          test -s /tmp/cornell.ppm && test -s /tmp/studio.ppm
+          ./build/pt --scene showcase --width 160 --height 120 --spp 4 --aperture 0.1 --out /tmp/showcase.ppm
+          ./build/pt --scene showcase --width 160 --height 120 --spp 4 --no-mis --out /tmp/showcase_nomis.ppm
+          test -s /tmp/cornell.ppm && test -s /tmp/studio.ppm && test -s /tmp/showcase.ppm && test -s /tmp/showcase_nomis.ppm
 
   python:
     name: Smoke-test differentiable rendering (CPU)
