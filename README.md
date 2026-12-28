@@ -17,7 +17,7 @@
 | 项目 | 核心内容 | 语言 | 运行环境 | 代表结果 |
 |---|---|---|---|---|
 | [`ray-tracing/`](ray-tracing) | Whitted 光线追踪、BVH、圆盘面光源软阴影、Lambert/Phong/金属/玻璃 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，16 spp，< 1 s |
-| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质 + Kulla–Conty 多次散射、HDR 环境贴图 + 亮度重要性采样、薄透镜景深、俄罗斯轮盘、ACES、PT + 光迹追踪分区式 BDPT（焦散）、体积路径追踪（HG 相函数 / delta tracking / ratio tracking / Fresnel 边界）+ MCML 探针验证 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1–3.5 分钟 |
+| [`path-tracing/`](path-tracing) | 渲染方程、NEE + MIS、GGX 微表面材质 + Kulla–Conty 多次散射、HDR 环境贴图 + 亮度重要性采样、薄透镜景深、俄罗斯轮盘、ACES、PT + 光迹追踪分区式 BDPT（焦散）、体积路径追踪（HG 相函数 / delta tracking / ratio tracking / Fresnel 边界）+ MCML 探针验证（含多层组织 tissue3 / skin2）+ std–spp 噪声收敛曲线 | C++17 + OpenMP | `g++`，无第三方依赖 | 800×600，2025 spp，~1–3.5 分钟 |
 | [`differentiable-rendering/`](differentiable-rendering) | 可微软光栅化、软轮廓 IoU、位姿/形状优化 | Python + PyTorch | `pip install torch matplotlib numpy` | 128×128，500 步，~25 s（GPU） |
 
 ## 效果展示
@@ -45,6 +45,10 @@
 | v0.5 角度分布交叉验证：探针（权重法）vs 渲染器（太阳 0°/30°/60°） |
 |---|
 | ![v05_angular](path-tracing/results/v05_angular.png) |
+
+| v0.5.1 多层组织探针：tissue3 / skin2 的 L_r(μ) | v0.5.1 噪声收敛：std–spp 曲线（斜率 −0.493 / −0.502） |
+|---|---|
+| ![v051_layered_mu](path-tracing/results/v051_layered_mu.png) | ![noise_convergence](path-tracing/results/noise_convergence.png) |
 
 | 焦散噪声：`--no-lt`（256 spp，`--clamp 0`） | 焦散噪声：PT+LT（同 spp、同 clamp） |
 |---|---|
@@ -92,7 +96,9 @@
 - [x] **分区式双向路径追踪（PT + 光迹追踪 light tracing，v0.4）**：焦散路径（漫反射 → 镜面/玻璃 → 光源）由光源侧子路径采样、非 delta 顶点连到针孔相机（tent splat 滤波）；`--no-lt` / `--lt-only`；解析对照 0.3187 vs 0.3186，方差比 镜面焦散斑 59× / 玻璃焦散环 1320×
 - [x] **体积路径追踪（v0.5）**：参与介质平板 / 长方体（`--scene slab|fog`）、Henyey–Greenstein 相函数、delta tracking（异质密度团块 `--vol-blob`）、ratio tracking 透过率、体积 NEE（太阳 / 面光源 / HDR + MIS）、Fresnel 边界（进入 / 出射折射与全反射）；`--vol-delta` 对照
 - [x] **MCML 基准验证（v0.5）**：`--probe` 权重法光子包探针 + 渲染器背景=1 / 白炉 / 太阳角度测试；slab_matched Rd/Tt 0.09727/0.66105（van de Hulst 0.09739/0.66096），semi_inf n=1.5 Rsp+Rd 0.25995（Giovanelli 0.2600），渲染器 1−A 0.75830（0.75849）、白炉 1.0002、角度分布一致（`scripts/validate_volume.sh`）
-- [ ] 多层介质（分层组织 tissue3 / skin2）；体积模式下的光迹追踪（god rays）
+- [x] **多层组织探针（v0.5.1）**：`LayeredMedium` / `--preset tissue3|skin2` / `--layers`，外部界面 Fresnel splitting + 层间全或无折射，逐层吸收 CSV；tissue3 Rd/Tt/A 0.23792/0.09606/0.64165（MCML 1.0 代码 0.23798/0.09613/0.64152），skin2 0.41033/0.28998/0.27192（tissue-optics-mc 0.41031/0.28991/0.27201）；layer 与 delta 采样一致（`scripts/validate_layered.sh`）
+- [x] **噪声收敛定量验证（v0.5.1）**：`--raw-out` 线性 float32 + `--seed` 可复现种子，`scripts/noise_convergence.py` 独立双渲染 RMS，spp 16→4096 拟合斜率 cornell −0.493 / fog −0.502（理想 −0.5）
+- [ ] 渲染器侧多层介质（`trace_vol` 目前单层）；体积模式下的光迹追踪（god rays）
 - [ ] 完整 BDPT（顶点连接 + MIS 权重）/ 光子映射（消残余火萤）
 - [ ] 光谱渲染
 
@@ -152,6 +158,8 @@ cd path-tracing && bash scripts/render_examples.sh    # 编译 + 渲染 showcase
 ./build/pt --scene caustic --width 400 --height 300 --spp 64 --out /tmp/c.ppm     # 焦散（PT + 光迹追踪）；--no-lt / --lt-only 对照
 ./build/pt --scene fog --width 400 --height 300 --spp 64 --max-depth 24 --out /tmp/fog.ppm   # v0.5 体积路径追踪（Cornell + 雾）
 bash scripts/validate_volume.sh   # v0.5 物理验证套件（探针 + 渲染器 bg=1 / 白炉 / 太阳角度）
+bash scripts/validate_layered.sh  # v0.5.1 多层组织探针（tissue3 / skin2 × layer / delta）
+python3 scripts/noise_convergence.py   # v0.5.1 噪声收敛 std–spp 曲线（cornell / fog）
 
 # 3) differentiable-rendering（PyTorch）
 cd differentiable-rendering && bash scripts/run_demo.sh   # 位姿优化 + 形状优化（GPU 约 1 分钟）

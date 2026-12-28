@@ -16,7 +16,7 @@
 - [x] path-tracing：GGX 微表面材质（metallic-roughness、Fresnel 调制漫反射、白炉验证）
 - [x] path-tracing：程序化天空环境光、ACES 色调映射、showcase 材质展台场景
 - [ ] ray-tracing：景深 + 一个程序化纹理 / 条纹材质
-- [ ] 方差定量测量脚本：均匀区域 std–spp 曲线（验证 1/√N）
+- [x] 方差定量测量脚本：均匀区域 std–spp 曲线（验证 1/√N）（v0.5.1 完成：cornell −0.493 / fog −0.502，见下）
 - 验收：`path-tracing/README.md` §4 给出 MIS 开/关的同 spp 对比图与噪声统计
 
 ## v0.3 — 更物理的光传输（2026-12-28，核心项完成）
@@ -52,10 +52,23 @@
 - [x] path-tracing：`slab` 验证平板场景（`--no-sun --bg 1 --cam-angle --stats`）与 `fog` 场景（Cornell + 雾，`--vol-blob` 非均匀雾）
 - [x] path-tracing：`--probe` MCML 风格光子包探针（权重法，Rsp/Rd/Tt/A + 角度分布 CSV），与渲染器两条独立估计器交叉验证
 - [x] 验收：`scripts/validate_volume.sh` + `results/v05_validation_summary.csv`——探针 slab_matched Rd/Tt 0.09727/0.66105（van de Hulst 0.09739/0.66096），semi_inf n=1.5 Rsp+Rd 0.25995（Giovanelli 0.2600）；渲染器 1−A 0.75830（0.75849）、白炉 1.0002、太阳 0°/30°/60° 角度分布与探针一致（`path-tracing/README.md` §3.9、§4.6）
-- [ ] 多层介质（分层组织 tissue3 / skin2）；体积模式下的光迹追踪（god rays）
+- [x] 多层介质（分层组织 tissue3 / skin2）—— v0.5.1 探针实现（见下）；渲染器 `trace_vol` 侧多层待做
+- [ ] 体积模式下的光迹追踪（god rays）
 - [ ] 完整 BDPT（顶点连接 + MIS 权重）或光子映射（处理「相机直接看到 delta 顶点」类残余火萤）
 - [ ] 光源类型扩展：球形面光源
 - [ ] 纹理 / 法线贴图
+
+## v0.5.1 — 多层组织探针与噪声收敛验证（2026-12-28）
+
+- [x] path-tracing：`LayeredMedium` / `VolLayer`（多层组织，顶面 y=0，层间 Fresnel 全或无折射，外部界面 splitting）、
+  `--preset tissue3|skin2`（与 tissue-optics-mc 相同参数）与 `--layers "d,n,mua,mus,g;..."` 自定义分层
+- [x] path-tracing：`run_probe_layered`（`probe.h`）逐层吸收 `_probe_layers.csv` + 角度分布；layer 采样与 delta tracking 一致
+- [x] path-tracing：`--raw-out <file>`（未曝光线性 float32）+ `--seed <n>`（静态调度、逐位可复现）
+- [x] path-tracing：`scripts/noise_convergence.py`（均匀区域独立双渲染 RMS，spp 16→4096，CSV + PNG）
+- [x] 验收：`scripts/validate_layered.sh` + `results/v051_layered_summary.csv`——tissue3 Rd/Tt/A 0.23792/0.09606/0.64165
+  （MCML 1.0 代码 0.23798/0.09613/0.64152；tissue-optics-mc 0.23772/0.09619/0.64172），skin2 0.41033/0.28998/0.27192
+  （tissue-optics-mc 0.41031/0.28991/0.27201），能量守恒 1.000058 / 1.000035；
+  噪声收敛斜率 cornell −0.493、fog −0.502（`path-tracing/README.md` §4.6.6、§4.7）
 
 ## v0.6 — 接到工业检测（OTRC）
 

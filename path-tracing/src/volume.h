@@ -4,6 +4,7 @@
 #pragma once
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <vector>
 #include <string>
 #include <algorithm>
@@ -137,4 +138,76 @@ inline std::vector<DensityBlob> parse_blobs(const std::string& spec) {
         pos = semi + 1;
     }
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// v0.5.1：多层介质（分层组织平板，对应 tissue-optics-mc / MCML 的多层模型）
+// 层自上而下排列；y 轴向上，顶面 y = 0，第 i 层占据 [yb[i+1], yb[i]]；
+// 最后一层厚度可为 inf（半无限底层）。层间界面与外部界面统一由 probe 的 Fresnel 事件处理。
+// ---------------------------------------------------------------------------
+struct VolLayer {
+    double d = 0.02;                     // 厚度 (cm)；inf = 半无限
+    double n = 1.0;                      // 折射率
+    double sigma_a = 10.0, sigma_s = 90.0, g = 0.75;
+    double sigma_t() const { return sigma_a + sigma_s; }
+};
+
+struct LayeredMedium {
+    std::vector<VolLayer> layers;        // 从顶到底
+    double n_top = 1.0;                  // 顶面外部介质折射率
+    double n_bottom = 1.0;               // 底面外部介质折射率
+    std::vector<double> yb;              // 界面 y 坐标：yb[0] = 0，yb[i+1] = yb[i] − d_i；半无限底层 yb[L] = −inf
+
+    void finalize() {
+        const double ninf = -std::numeric_limits<double>::infinity();
+        yb.assign(layers.size() + 1, ninf);
+        yb[0] = 0.0;
+        for (size_t i = 0; i < layers.size(); ++i) {
+            if (std::isinf(layers[i].d)) break;
+            yb[i + 1] = yb[i] - layers[i].d;
+        }
+    }
+    double sigma_t_max() const {
+        double m = 0.0;
+        for (const auto& l : layers) m = std::max(m, l.sigma_t());
+        return m;
+    }
+    double total_thickness() const {
+        double t = 0.0;
+        for (const auto& l : layers) t += l.d;
+        return t;
+    }
+    bool semi_infinite() const { return !layers.empty() && std::isinf(layers.back().d); }
+};
+
+// 解析 "d,n,mua,mus,g;..." 形式的分层定义（d 可为 inf）
+inline std::vector<VolLayer> parse_layers(const std::string& spec) {
+    std::vector<VolLayer> out;
+    size_t pos = 0;
+    while (pos < spec.size()) {
+        size_t semi = spec.find(';', pos);
+        std::string item = spec.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
+        if (!item.empty()) {
+            VolLayer l;
+            if (std::sscanf(item.c_str(), "%lf,%lf,%lf,%lf,%lf", &l.d, &l.n, &l.sigma_a, &l.sigma_s, &l.g) == 5)
+                out.push_back(l);
+        }
+        if (semi == std::string::npos) break;
+        pos = semi + 1;
+    }
+    return out;
+}
+
+// 与 tissue-optics-mc 相同的预设：tissue3（三层皮肤组织，MCML 手册表 6.6）与 skin2（两层皮肤，表 6.7）
+inline bool make_layered_preset(const std::string& name, LayeredMedium& med) {
+    med = LayeredMedium();
+    if (name == "tissue3") {
+        med.layers = {{0.1, 1.37, 1.0, 100.0, 0.9}, {0.1, 1.37, 1.0, 10.0, 0.0}, {0.2, 1.37, 2.0, 10.0, 0.7}};
+    } else if (name == "skin2") {
+        med.layers = {{0.01, 1.4, 1.0, 50.0, 0.8}, {0.15, 1.4, 0.5, 100.0, 0.8}};
+    } else {
+        return false;
+    }
+    med.finalize();
+    return true;
 }

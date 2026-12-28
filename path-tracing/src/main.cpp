@@ -1,4 +1,5 @@
 // Monte Carlo 路径追踪器（C++17 + OpenMP）
+// v0.5.1：多层组织探针（--preset tissue3|skin2 / --layers）+ 线性 raw 输出（--raw-out）与可复现种子（--seed）
 // v0.5：参与介质（homogeneous + heterogeneous delta tracking）+ HG 相函数 + 方向光（太阳）+ 体积 NEE / 透过率
 // v0.4：PT + 光迹追踪（light tracing）分区式双向路径追踪（焦散）+ MIS + GGX（Kulla–Conty 多次散射补偿）
 //       + HDR 环境贴图重要性采样 + 景深 + ACES 色调映射
@@ -35,6 +36,12 @@ int main(int argc, char** argv) {
     double bg = 0.0, cam_angle = 0.0;
     bool sigma_a_set = false, sigma_s_set = false, g_set = false;
     std::string blobs;
+    // v0.5.1：噪声收敛实验——原始线性 float32 输出（不曝光/不色调映射）与可复现种子
+    std::string raw_out = "";
+    long long seed = 1;
+    bool seed_set = false;
+    // v0.5.1：多层介质探针
+    std::string preset = "", layers_spec = "";
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&]() { return (i + 1 < argc) ? argv[++i] : ""; };
@@ -71,6 +78,11 @@ int main(int argc, char** argv) {
         else if (a == "--stats") stats = true;
         else if (a == "--photons") photons = std::strtoll(next(), nullptr, 10);
         else if (a == "--n-mu") n_mu = std::atoi(next());
+        // ---- v0.5.1 ----
+        else if (a == "--raw-out") raw_out = next();
+        else if (a == "--seed") { seed = std::strtoll(next(), nullptr, 10); seed_set = true; }
+        else if (a == "--preset") preset = next();
+        else if (a == "--layers") layers_spec = next();
     }
     if (threads < 1) threads = 1;
     if (probe_mode) {
@@ -82,6 +94,19 @@ int main(int argc, char** argv) {
         ProbeConfig pc;
         pc.delta = vol_delta || vol.heterogeneous; pc.photons = photons; pc.n_mu = n_mu; pc.threads = threads;
         pc.out = out_set ? out : "";
+        if (!layers_spec.empty() || !preset.empty()) {
+            LayeredMedium lm;
+            std::string pname = preset;
+            if (!layers_spec.empty()) {
+                lm.layers = parse_layers(layers_spec); lm.finalize();
+                if (pname.empty()) pname = "custom";
+            } else if (!make_layered_preset(preset, lm)) {
+                std::fprintf(stderr, "未知预设 %s（可选 tissue3 | skin2）\n", preset.c_str());
+                return 1;
+            }
+            if (lm.layers.empty()) { std::fprintf(stderr, "无效的 --layers 定义\n"); return 1; }
+            return run_probe_layered(lm, pc, pname);
+        }
         return run_probe(vol, pc);
     }
     Scene sc;
@@ -142,10 +167,7 @@ int main(int argc, char** argv) {
     std::vector<unsigned char> img((size_t)W * H * 3);
     auto t0 = std::chrono::steady_clock::now();
     omp_set_num_threads(threads);
-#pragma omp parallel for schedule(dynamic, 2)
-    for (int y = 0; y < H; ++y) {
-        int tid = omp_get_thread_num();
-        Vec3* lbuf = sc.use_lt ? lt_bufs[tid].data() : nullptr;
+    auto render_row = [&](int y, Vec3* lbuf) {
         for (int x = 0; x < W; ++x) {
             Vec3 acc(0, 0, 0);
             for (int sy = 0; sy < n; ++sy) {
@@ -166,6 +188,20 @@ int main(int argc, char** argv) {
                 }
             }
             pt_acc[(size_t)y * W + x] = acc;
+        }
+    };
+#pragma omp parallel
+    {
+        int tid = omp_get_thread_num();
+        if (seed_set) seed_rng((uint64_t)seed + 0x9e3779b97f4a7c15ULL * (uint64_t)(tid + 1));   // v0.5.1：可复现种子
+        Vec3* lbuf = sc.use_lt ? lt_bufs[tid].data() : nullptr;
+        if (seed_set) {
+            // 给定种子时用静态调度，同一 (seed, threads, 参数) 逐位可复现
+#pragma omp for schedule(static)
+            for (int y = 0; y < H; ++y) render_row(y, lbuf);
+        } else {
+#pragma omp for schedule(dynamic, 2)
+            for (int y = 0; y < H; ++y) render_row(y, lbuf);
         }
     }
     if (sc.use_lt) {
@@ -191,6 +227,23 @@ int main(int argc, char** argv) {
     }
     auto t1 = std::chrono::steady_clock::now();
     double sec = std::chrono::duration<double>(t1 - t0).count();
+    if (!raw_out.empty()) {
+        // v0.5.1：未曝光、未色调映射的线性 float32 RGB（行优先，W·H·3），用于方差/收敛分析
+        std::vector<float> raw((size_t)W * H * 3);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                size_t i = (size_t)y * W + x;
+                Vec3 acc = pt_acc[i];
+                if (sc.use_lt) acc += lt_bufs[0][i] / (double)((size_t)W * H);
+                acc = acc / (double)spp_actual;
+                raw[i * 3 + 0] = (float)acc.x; raw[i * 3 + 1] = (float)acc.y; raw[i * 3 + 2] = (float)acc.z;
+            }
+        if (FILE* rf = std::fopen(raw_out.c_str(), "wb")) {
+            std::fwrite(raw.data(), sizeof(float), raw.size(), rf);
+            std::fclose(rf);
+            std::printf("raw linear float32 -> %s (%dx%dx3)\n", raw_out.c_str(), W, H);
+        } else std::fprintf(stderr, "无法写入 %s\n", raw_out.c_str());
+    }
     if (stats) {
         // v0.5：中心 1/4 区域的平均线性辐射亮度（未曝光/未色调映射），用于数值对照
         int x0 = W * 3 / 8, x1 = W * 5 / 8, y0 = H * 3 / 8, y1 = H * 5 / 8;

@@ -16,3 +16,4 @@ venv/
 
 # 发布包
 output/
+*.raw

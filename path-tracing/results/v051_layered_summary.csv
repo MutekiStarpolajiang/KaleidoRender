@@ -1,0 +1,34 @@
+test,quantity,method,value,se,reference,reference_source,diff,rel_error
+tissue3,Rsp,probe layer,0.024373,0.000000,0.024373,MCML 1.0 code,0.000000,0.000004
+tissue3,Rd,probe layer,0.237918,0.000095,0.237982,MCML 1.0 code,-0.000064,-0.000269
+tissue3,Tt,probe layer,0.096055,0.000057,0.096129,MCML 1.0 code,-0.000074,-0.000772
+tissue3,A,probe layer,0.641653,0.000089,0.641516,MCML 1.0 code,0.000137,0.000214
+tissue3,Rsp+Rd+Tt+A,probe layer,1.000058,0.000000,1.000000,energy conservation,0.000058,0.000058
+tissue3,Rd,probe layer,0.237918,0.000095,0.237500,MCML 1995 handbook (Gardner 1992),0.000418,0.001760
+tissue3,Tt,probe layer,0.096055,0.000057,0.096500,MCML 1995 handbook (Gardner 1992),-0.000445,-0.004611
+tissue3,Rd,probe layer,0.237918,0.000095,0.237724,tissue-optics-mc (10M),0.000194,0.000816
+tissue3,Tt,probe layer,0.096055,0.000057,0.096185,tissue-optics-mc (10M),-0.000130,-0.001352
+tissue3,A,probe layer,0.641653,0.000089,0.641718,tissue-optics-mc (10M),-0.000065,-0.000101
+tissue3,Rsp,probe delta,0.024373,0.000000,0.024373,MCML 1.0 code,0.000000,0.000004
+tissue3,Rd,probe delta,0.237882,0.000095,0.237982,MCML 1.0 code,-0.000100,-0.000420
+tissue3,Tt,probe delta,0.096054,0.000057,0.096129,MCML 1.0 code,-0.000075,-0.000782
+tissue3,A,probe delta,0.641691,0.000089,0.641516,MCML 1.0 code,0.000175,0.000273
+tissue3,Rsp+Rd+Tt+A,probe delta,1.000058,0.000000,1.000000,energy conservation,0.000058,0.000058
+tissue3,Rd,probe delta,0.237882,0.000095,0.237500,MCML 1995 handbook (Gardner 1992),0.000382,0.001608
+tissue3,Tt,probe delta,0.096054,0.000057,0.096500,MCML 1995 handbook (Gardner 1992),-0.000446,-0.004622
+tissue3,Rd,probe delta,0.237882,0.000095,0.237952,tissue-optics-mc (10M),-0.000070,-0.000294
+tissue3,Tt,probe delta,0.096054,0.000057,0.095933,tissue-optics-mc (10M),0.000121,0.001261
+tissue3,A,probe delta,0.641691,0.000089,0.641743,tissue-optics-mc (10M),-0.000052,-0.000081
+skin2,Rsp,probe layer,0.027778,0.000000,0.027778,MCML 1.0 code,0.000000,0.000007
+skin2,Rd,probe layer,0.410330,0.000116,0.409866,MCML 1.0 code,0.000464,0.001132
+skin2,Tt,probe layer,0.289976,0.000107,0.291068,MCML 1.0 code,-0.001092,-0.003752
+skin2,A,probe layer,0.271916,0.000054,0.271288,MCML 1.0 code,0.000628,0.002315
+skin2,Rsp+Rd+Tt+A,probe layer,1.000035,0.000000,1.000000,energy conservation,0.000035,0.000035
+skin2,Rd,probe layer,0.410330,0.000116,0.410309,tissue-optics-mc (10M),0.000021,0.000051
+skin2,Tt,probe layer,0.289976,0.000107,0.289908,tissue-optics-mc (10M),0.000068,0.000235
+skin2,A,probe layer,0.271916,0.000054,0.272006,tissue-optics-mc (10M),-0.000090,-0.000331
+skin2,Rsp,probe delta,0.027778,0.000000,0.027778,MCML 1.0 code,0.000000,0.000007
+skin2,Rd,probe delta,0.410460,0.000116,0.409866,MCML 1.0 code,0.000594,0.001449
+skin2,Tt,probe delta,0.289853,0.000107,0.291068,MCML 1.0 code,-0.001215,-0.004174
+skin2,A,probe delta,0.271909,0.000054,0.271288,MCML 1.0 code,0.000621,0.002289
+skin2,Rsp+Rd+Tt+A,probe delta,1.000035,0.000000,1.000000,energy conservation,0.000035,0.000035

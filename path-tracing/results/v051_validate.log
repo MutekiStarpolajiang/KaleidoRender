@@ -1,0 +1,22 @@
+probe layered=tissue3 layers=3 sampler=layer photons=10000000 threads=4 n_mu=100 time=28.58s
+  Rsp=0.02437 Rd=0.23792±0.00010 Tt=0.09606±0.00006 A=0.64165±0.00009 lost=0.000058 balance=1.00006
+  layer 0: A=0.26199±0.00005
+  layer 1: A=0.14875±0.00005
+  layer 2: A=0.23091±0.00008
+  wrote results/v051_probe_tissue3_layer_{probe_summary,probe_mu,probe_layers}.csv
+probe layered=tissue3 layers=3 sampler=delta photons=10000000 threads=4 n_mu=100 time=49.72s
+  Rsp=0.02437 Rd=0.23788±0.00010 Tt=0.09605±0.00006 A=0.64169±0.00009 lost=0.000058 balance=1.00006
+  layer 0: A=0.26187±0.00005
+  layer 1: A=0.14878±0.00005
+  layer 2: A=0.23105±0.00008
+  wrote results/v051_probe_tissue3_delta_{probe_summary,probe_mu,probe_layers}.csv
+probe layered=skin2 layers=2 sampler=layer photons=10000000 threads=4 n_mu=100 time=50.07s
+  Rsp=0.02778 Rd=0.41033±0.00012 Tt=0.28998±0.00011 A=0.27192±0.00005 lost=0.000035 balance=1.00003
+  layer 0: A=0.04089±0.00002
+  layer 1: A=0.23103±0.00005
+  wrote results/v051_probe_skin2_layer_{probe_summary,probe_mu,probe_layers}.csv
+probe layered=skin2 layers=2 sampler=delta photons=10000000 threads=4 n_mu=100 time=57.65s
+  Rsp=0.02778 Rd=0.41046±0.00012 Tt=0.28985±0.00011 A=0.27191±0.00005 lost=0.000035 balance=1.00003
+  layer 0: A=0.04088±0.00002
+  layer 1: A=0.23102±0.00005
+  wrote results/v051_probe_skin2_delta_{probe_summary,probe_mu,probe_layers}.csv

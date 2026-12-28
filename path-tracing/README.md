@@ -1,13 +1,14 @@
-# path-tracing — Monte Carlo 路径追踪渲染器（v0.5）
+# path-tracing — Monte Carlo 路径追踪渲染器（v0.5.1）
 
 - 路径：`path-tracing/`（C++17 + OpenMP，无第三方依赖，`g++` 直接编译）
 - 定位：从 Whitted 光线追踪升级到**物理正确的全局光照**，并逐步长成一个完整离线渲染器：
   **MIS 多重重要性采样、GGX 微表面材质（metallic-roughness + Kulla–Conty 多次散射补偿）、
   HDR 环境贴图 + 亮度重要性采样、程序化环境光、薄透镜景深、ACES 色调映射、
   PT + 光迹追踪（light tracing）分区式双向路径追踪（焦散）、
-  参与介质体积路径追踪（Henyey–Greenstein 相函数、delta tracking / ratio tracking、Fresnel 边界）**
+  参与介质体积路径追踪（Henyey–Greenstein 相函数、delta tracking / ratio tracking、Fresnel 边界）、
+  多层组织介质探针（tissue3 / skin2）、噪声收敛的定量测量（std–spp 曲线）**
 - 状态：v0.5 已编译并通过全部物理验证（探针与 MCML 基准、渲染器背景=1 / 白炉 / 太阳角度测试），
-  AutoDL 80 线程渲染 800×600 / 2025 spp 示例
+  AutoDL 80 线程渲染 800×600 / 2025 spp 示例；v0.5.1 补齐多层组织探针与 1/√N 噪声收敛验证
 
 ![fog](results/fog.png)
 
@@ -30,10 +31,20 @@ v0.5 物理验证（与 tissue-optics-mc / MCML 同一套基准，详见 §4.6�
 | 渲染器 背景=1 semi_inf n=1.5 → Rsp+Rd | 0.26013±0.00023 | 0.26010（MCML 1.0 代码） |
 | 渲染器 白炉（σa=0） | 1.00021±0.00013 | 1 |
 | 渲染器 太阳入射 0°/30°/60° 的 L_r 对照探针角度分布 | 0.01961 / 0.02383 / 0.03800 | 0.01973 / 0.02378 / 0.03815（探针直方图） |
+| v0.5.1 探针 tissue3（三层组织）Rd / Tt / A | 0.23792±0.00010 / 0.09606±0.00006 / 0.64165±0.00009 | 0.23798 / 0.09613 / 0.64152（MCML 1.0 代码） |
+| v0.5.1 探针 skin2（两层皮肤）Rd / Tt / A | 0.41033±0.00012 / 0.28998±0.00011 / 0.27192±0.00005 | 0.41031 / 0.28991 / 0.27201（tissue-optics-mc，10M 光子） |
 
 ![v05_angular](results/v05_angular.png)
 
 角度分布交叉验证：探针（MCML 权重法 layer / delta tracking）与渲染器（太阳入射，0°/30°/60°）两条独立估计器一致。
+
+v0.5.1 多层组织探针（tissue3 / skin2，layer 采样与 delta tracking 各 1000 万光子，详见 §4.6.6）：
+与官方 MCML 1.0 代码、tissue-optics-mc 的 10M 光子结果一致；噪声收敛（独立双渲染 RMS，spp 16→4096，
+cornell 与 fog 两个场景）拟合斜率 ≈ −0.5（§4.7）。
+
+![v051_layered_mu](results/v051_layered_mu.png)
+
+![noise_convergence](results/noise_convergence.png)
 
 其余场景（v0.4）：焦散场景 `caustic`（PT + 光迹追踪分区式 BDPT）。
 
@@ -80,8 +91,10 @@ path-tracing/
     bsdf.h      GGX 微表面 BSDF（D / G1 / Schlick Fresnel / 半向量采样）、Kulla–Conty 多次散射补偿、Lambert、MIS 权重
     envmap.h    v0.3：Radiance .hdr（RGBE + RLE）加载、经纬映射、二维亮度 CDF 重要性采样
     volume.h    v0.5：Henyey–Greenstein 相函数、Fresnel 边界、VolMedium（平板 / 长方体介质 + 密度团块）、
-                delta tracking 与 ratio tracking 所需的 σt(p) / σt_max
-    probe.h     v0.5：MCML 风格光子包探针（权重法，独立估计器，直接对照 tissue-optics-mc 基准）
+                delta tracking 与 ratio tracking 所需的 σt(p) / σt_max；
+                v0.5.1：LayeredMedium / VolLayer（多层组织，tissue3 / skin2 预设，--layers 解析）
+    probe.h     v0.5：MCML 风格光子包探针（权重法，独立估计器，直接对照 tissue-optics-mc 基准）；
+                v0.5.1：run_probe_layered（多层介质，外部界面 splitting + 层间全或无 Fresnel，逐层吸收 CSV）
     scene.h     相机（薄透镜景深）、面积光源、环境光、MIS 路径追踪积分器、
                 光迹追踪（光源子路径 + 相机连接 + tent splat 滤波）、
                 v0.5：体积路径追踪 trace_vol（HG 相函数、delta tracking、体积 NEE + 透过率）、七个场景
@@ -92,8 +105,11 @@ path-tracing/
     render_examples.sh 编译 + 渲染全部示例（showcase / DOF / cornell / studio / MIS 对比 / sunset / 环境采样对比 / caustic 焦散对比 / fog 雾）
     validate_volume.sh v0.5 物理验证套件（探针 + 渲染器 bg=1 / 白炉 / 太阳角度测试）
     analyze_volume.py  汇总验证结果（v05_validation_summary.csv）并画角度分布图
+    validate_layered.sh v0.5.1 多层组织探针验证（tissue3 / skin2 × layer / delta，1000 万光子）
+    analyze_layered.py 汇总多层探针结果（v051_layered_summary.csv）并画 L_r(μ) 图
+    noise_convergence.py v0.5.1 噪声收敛实验（均匀区域 std–spp 曲线，独立双渲染 RMS，CSV + PNG）
     ppm_to_png.py      PPM→PNG（需要 Pillow）
-  results/             渲染结果（.png）与验证数据（v05_*）
+  results/             渲染结果（.png）与验证数据（v05_* / v051_* / noise_convergence*）
   build/pt             可执行文件
 ../assets/sky_sunset.hdr   日落天空 HDR（1024×512，太阳峰值亮度 400）
 ```
@@ -120,6 +136,13 @@ python3 scripts/ppm_to_png.py /tmp/s.ppm /tmp/s.png
 ./build/pt --probe --slab-d 0.02 --sigma-a 10 --sigma-s 90 --g 0.75 --ior 1.0 --photons 10000000 --out results/v05_probe_slab_matched
 bash scripts/validate_volume.sh    # 全部验证（约 2 分钟，80 线程）
 
+# v0.5.1：多层组织探针（tissue3 / skin2）与噪声收敛曲线
+./build/pt --probe --preset tissue3 --photons 10000000 --n-mu 100 --out results/v051_probe_tissue3_layer
+./build/pt --probe --preset tissue3 --vol-delta --photons 10000000 --n-mu 100 --out results/v051_probe_tissue3_delta
+./build/pt --probe --layers "0.1,1.37,1.0,100.0,0.9;0.1,1.37,1.0,10.0,0.0;0.2,1.37,2.0,10.0,0.7" --photons 10000000 --out /tmp/custom3
+bash scripts/validate_layered.sh   # 4 次 1000 万光子探针 + 汇总 + 画图（4 线程约 3 分钟）
+python3 scripts/noise_convergence.py   # 渲染 cornell / fog 的 std–spp 曲线（320×240，16→4096 spp，约 8 分钟，80 线程）
+
 # 重新生成 HDR 环境贴图（可选）
 python3 scripts/make_env_hdr.py ../assets/sky_sunset.hdr
 ```
@@ -139,6 +162,10 @@ python3 scripts/make_env_hdr.py ../assets/sky_sunset.hdr
 | `--no-sun` `--bg <v>` `--cam-angle <deg>` | v0.5：slab 场景关闭方向光、设置背景亮度、相机天顶角 |
 | `--stats` | v0.5：打印中心 1/4 区域的平均线性辐射亮度（未曝光，带标准误） |
 | `--photons` `--n-mu` | v0.5：探针光子数与角度分布 bin 数 |
+| `--preset tissue3\|skin2` | v0.5.1：探针模式下使用多层组织预设（与 tissue-optics-mc 相同参数） |
+| `--layers "d,n,mua,mus,g;..."` | v0.5.1：探针模式下自定义分层（自上而下；最后一层 `d` 可为 `inf`） |
+| `--raw-out <file>` | v0.5.1：额外写出未曝光、未色调映射的线性 float32 RGB（W·H·3，行优先），供方差分析 |
+| `--seed <n>` | v0.5.1：固定每线程随机种子（静态调度），同一 (seed, threads, 参数) 逐位可复现；不同种子给出独立样本 |
 | `--width` `--height` `--spp` | 分辨率与每像素采样数（自动取 n×n 分层） |
 | `--max-depth` | 最大弹射深度，默认 8 |
 | `--clamp` | 单样本亮度上限，默认 10，`0` 关闭（只作用于 PT 样本，见 §5 火萤） |
@@ -318,6 +345,19 @@ MCML 权重法：光子包从顶面 (0,0,0) 垂直向下入射，初始权重 `w
 `w ≤ 1e-4` 时俄罗斯轮盘（1/10 存活、权重 ×10）。输出 `Rsp, Rd, Tt, A, lost, balance` 和每 μ bin 的
 `dR/dΩ`（`L_r(μ) = (dR/dΩ)/μ`）。探针与渲染器共用 `volume.h` 的相函数 / Fresnel / 密度场，
 但估计器完全独立（权重法 + 边界 splitting vs analog 路径追踪 + NEE）——两者的交叉验证见 §4.6。
+
+**多层介质（v0.5.1）**
+
+- `LayeredMedium` / `VolLayer`：层自上而下排列，y 轴向上，顶面 y = 0，第 i 层占据 `[yb[i+1], yb[i]]`，
+  每层有自己的 `d, n, σa, σs, g`；最后一层 `d = inf` 表示半无限底层；`n_top / n_bottom` 为上下方环境折射率。
+  预设 `tissue3`（三层组织，n=1.37）与 `skin2`（两层皮肤，n=1.4）与 tissue-optics-mc 完全相同，
+  也可用 `--layers "d,n,mua,mus,g;..."` 自定义。
+- `run_probe_layered`（`probe_trace_layered`）与 tissue-optics-mc 的 `trace_photon` 逐行对应：
+  **外部界面**（顶面 / 底面）按 Fresnel splitting（透射部分 `(1−R)w` 计入 Rd / Tt，反射部分 `Rw` 留在介质内）；
+  **层间界面**按 MCML 的全或无抽样——以概率 R 镜面反射（`u.y` 取反、权重不变），否则按 Snell 折射进入相邻层
+  （切向分量乘 `n_from/n_to`，法向取 ±cosθt，权重不变）。吸收 `dw = w·σa/σt` 按层记入 `a_layer[layer]`，
+  输出 `_probe_layers.csv`（逐层吸收与标准误）；delta tracking 在层间界面切换时用全局 `σt_max` 做虚碰撞。
+- 渲染器的 `trace_vol` 目前仍是单层平板 / 长方体；多层版本留给后续（渲染器侧需要按界面逐层跟踪 + 层间折射）。
 
 ## 4. 验证
 
@@ -510,8 +550,77 @@ RMS = rms((A − B)/√2)，线性亮度：
 | validate_volume.sh 全套（5 次 1000 万光子探针 + 6 次 160×120 / 4096 spp 渲染） | 约 1.5 分钟 |
 | fog 800×600 / 2025 spp（均匀雾，max-depth 24） | 139 s |
 | fog_blobs 800×600 / 2025 spp（非均匀雾，delta + ratio tracking） | 301 s |
+| v0.5.1 validate_layered.sh（4 次 1000 万光子分层探针） | 本地 4 线程 28–58 s / 例；AutoDL 80 线程约 1/10 |
+
+#### 4.6.6 多层组织探针（v0.5.1）
+
+脚本：`bash scripts/validate_layered.sh`（每例 1000 万光子、μ 分箱 100；汇总在 `results/v051_layered_summary.csv`，
+日志 `results/v051_validate.log`）。预设参数与 tissue-optics-mc 完全相同，参考值来自官方 MCML 1.0 代码
+（`../tissue-optics-mc/reference/mcml_official/` 的 `t3.in` / `skin.in` 运行结果）、MCML 手册三层组织基准，
+以及 tissue-optics-mc 自身的 10M 光子结果。
+
+| 测试 | 采样器 | 量 | 本探针 | 参考（MCML 1.0 代码） | 相对误差 | 参考（tissue-optics-mc，10M） | 相对误差 |
+|---|---|---|---|---|---|---|---|
+| tissue3（n=1.37，0.1+0.1+0.2 cm） | layer | Rsp | 0.024373 | 0.0243729 | +0.00% | 0.024373 | — |
+| | layer | Rd | 0.237918±0.000095 | 0.237982 | −0.03% | 0.237724 | +0.08% |
+| | layer | Tt | 0.096055±0.000057 | 0.096129 | −0.08% | 0.096185 | −0.13% |
+| | layer | A | 0.641653±0.000089 | 0.641516 | +0.02% | 0.641718 | −0.01% |
+| | delta | Rd / Tt / A | 0.237882 / 0.096054 / 0.641691 | 0.237982 / 0.096129 / 0.641516 | −0.04% / −0.08% / +0.03% | 0.237952 / 0.095933 / 0.641743 | −0.03% / +0.13% / −0.01% |
+| skin2（n=1.4，0.01+0.15 cm） | layer | Rsp | 0.027778 | 0.0277778 | +0.00% | 0.027778 | — |
+| | layer | Rd | 0.410330±0.000116 | 0.409866 | +0.11% | 0.410309 | +0.005% |
+| | layer | Tt | 0.289976±0.000107 | 0.291068 | −0.38% | 0.289908 | +0.02% |
+| | layer | A | 0.271916±0.000054 | 0.271288 | +0.23% | 0.272006 | −0.03% |
+| | delta | Rd / Tt / A | 0.410460 / 0.289853 / 0.271909 | 同上 | +0.14% / −0.42% / +0.23% | — | — |
+
+- 能量守恒 `Rsp+Rd+Tt+A`：tissue3 `1.000058`、skin2 `1.000035`（`lost` 为俄罗斯轮盘截断，< 6e-5）；layer 与 delta 一致。
+- 逐层吸收（`_probe_layers.csv`，value ± SE）：tissue3 layer 0.26199±0.00005 / 0.14875±0.00005 / 0.23091±0.00008，
+  delta 0.26187 / 0.14878 / 0.23105（tissue-optics-mc：0.26194 / 0.14881 / 0.23096 与 0.26187 / 0.14874 / 0.23113）；
+  skin2 layer 0.04089±0.00002 / 0.23103±0.00005，delta 0.04088 / 0.23102（tissue-optics-mc：0.04092 / 0.23109）。
+- **skin2 与官方 MCML 1.0 代码的 −0.38% Tt 差**与 tissue-optics-mc 记录的 −0.40% 相同（参数逐项一致，
+  本探针与 tissue-optics-mc 在 0.02% 内一致）；该差异在 tissue-optics-mc 中未进一步定位，
+  本版本确认它不是移植引入的——tissue3 与官方代码在 0.08% 内吻合，且 skin2 的 layer / delta 两条采样器彼此一致。
+- 角度分布 `L_r(μ) = (dR/dΩ)/μ`：layer 与 delta 两条曲线重合（`results/v051_layered_mu.png`）。
+
+### 4.7 噪声收敛：std–spp 曲线（v0.5.1）
+
+脚本：`python3 scripts/noise_convergence.py`（320×240，spp 16 / 64 / 256 / 1024 / 4096，AutoDL 80 线程约 5 分钟；
+数据 `results/noise_convergence.csv`、`results/noise_convergence_fit.csv`，图 `results/noise_convergence.png`）。
+每个 spp 用两个不同 `--seed` 独立渲染（`--raw-out` 输出未曝光、未色调映射的线性 float32），在均匀区域
+（后墙，x∈[0.44,0.56]、y∈[0.32,0.42]，38×24 像素）计算 `RMS = sqrt(mean(((A−B)/√2)²))`（亮度），
+它是单次渲染噪声标准差的无偏估计。cornell 用默认设置（max-depth 8、clamp 10、PT+LT），fog 用 max-depth 24。
+
+| spp | cornell RMS（相对） | fog RMS（相对） | 单次渲染时间 cornell / fog（s） |
+|---|---|---|---|
+| 16 | 0.26030（39.1%） | 0.52508（51.5%） | 0.3 / 0.4 |
+| 64 | 0.13027（19.8%） | 0.24473（24.7%） | 1.1 / 1.3 |
+| 256 | 0.06572（9.9%） | 0.12292（12.3%） | 4.2 / 3.8 |
+| 1024 | 0.03491（5.3%） | 0.06307（6.3%） | 14.3 / 16.6 |
+| 4096 | 0.01651（2.5%） | 0.03197（3.2%） | 51.9 / 52.5 |
+
+- log–log 最小二乘斜率：**cornell −0.493**（与 −0.5 之比 0.986，拟合残差 0.022）、**fog −0.502**（1.003，0.026）。
+  16→4096 spp（256×）RMS 下降 15.8× / 16.4×（理想 16×）。
+- 逐倍比值（相邻 spp 的 RMS 比）：cornell 0.500 / 0.505 / 0.531 / 0.473；fog 0.466 / 0.502 / 0.513 / 0.507——
+  38×24 像素上 RMS 估计本身的相对标准误约 2.3%，相邻倍比值的标准误约 3%，都在涨落内。
+- 区域均值在各 spp 间一致（cornell 0.659–0.665，fog 0.990–1.019，差异在均值 SE 内）：增加采样只降噪声、不引入偏移。
+- cornell 含光迹追踪（LT）贡献，fog 含体积散射路径（HG + NEE + 透过率），两条估计路径都保持 1/√N；
+  同时也兑现了 ROADMAP v0.2 遗留的「方差定量测量脚本」验收项。
 
 ## 5. 调试记录
+
+### v0.5.1
+
+1. **分层探针逐层吸收的标准误为 0**
+   第一版在每次碰撞处累加 `a_layer2[layer] += dw*dw`（单次吸收的平方），但标准误需要的是**每个光子**在该层的
+   总吸收的平方和；逐碰撞平方和远小于 `N·mean²`，方差被 `max(0, ·)` 截成 0。修复：每个光子在局部数组
+   `a_lay[layer]` 累加，光子结束后再 `a_layer += a_lay; a_layer2 += a_lay²`。修复后 tissue3 各层 SE 约 5e-5。
+2. **`--seed` 下的可复现性**
+   默认渲染用 `schedule(dynamic, 2)` 按行分配，同一行可能被不同线程处理，即使每线程种子固定也无法逐位复现。
+   修复：给定 `--seed` 时改用 `schedule(static)`（每线程种子 `seed + 0x9e3779b97f4a7c15·(tid+1)`），
+   同一 (seed, threads, 参数) 两次输出逐位相同；不同 seed 的渲染对互相独立（噪声收敛实验的前提）。
+3. **小分辨率下 16→64 spp 的斜率看起来只有 −0.33**
+   80×60 冒烟测试里 16→64 spp 的 RMS 比 0.63（应 0.50），但 16→1024 spp 拟合回 −0.48。原因是均匀区域只有
+   ~120 像素，RMS 估计的相对 SE 约 6–9%，低 spp 的比值涨落大。正式实验用 320×240（区域 912 像素）5 个 spp 点，
+   斜率 −0.493 / −0.502。
 
 ### v0.5
 
@@ -620,13 +729,14 @@ RMS = rms((A − B)/√2)，线性亮度：
 - [x] **环境光重要性采样**：给天空加亮太阳盘（HDR），按亮度 2D CDF 采样并与 BSDF 采样做 MIS（§3.4、§4.4）。
 - [x] **Kulla–Conty 能量补偿**：方向反照率 LUT + 多次散射项，白色导体白炉回到 ≈ 1（§3.3、§4.1）。
 - [ ] **关掉火萤钳制**：`--clamp 0` 渲染 studio，观察玻璃球周围的亮斑，思考钳制的偏差与方差。
-- [ ] **方差定量测量**：选一块均匀区域（如后墙），画 std–spp 曲线，验证 1/√N 收敛。
+- [x] **方差定量测量**：选一块均匀区域（如后墙），画 std–spp 曲线，验证 1/√N 收敛（v0.5.1，§4.7：cornell −0.493、fog −0.502）。
 - [x] **分区式 BDPT**：把焦散路径（漫反射 → 镜面/玻璃 → 光源）交给光迹追踪，用解析场景验证相机连接归一化，
   并量化方差下降（§3.8、§4.5）。
 - [x] **体积路径追踪**：HG 相函数 + delta tracking + 体积 NEE / 透过率，用 MCML 基准（slab_matched / semi_inf）
   验证探针与渲染器两条估计器（§3.9、§4.6）。
 - [ ] **体积模式下的光迹追踪 / 双向路径追踪**：目前介质场景关闭 LT（体积焦散，如雾中的光柱 / god rays 由 NEE 采样）
-- [ ] **多层介质**：tissue3 / skin2 这类分层组织（每层不同 n、σa、σs、g，层间 Fresnel 折射）
+- [x] **多层介质**：tissue3 / skin2 这类分层组织（每层不同 n、σa、σs、g，层间 Fresnel 折射）——v0.5.1 在探针中实现
+  （§3.9、§4.6.6）；渲染器 `trace_vol` 仍是单层
 - [ ] **进阶**：完整 BDPT（顶点连接 + 多重重要性权重）或光子映射；或加纹理 / 法线贴图。
 
 ## 7. 已知限制与下一步
@@ -638,8 +748,8 @@ RMS = rms((A − B)/√2)，线性亮度：
 - **光迹缓冲按线程分配** `W×H` 双精度缓冲：80 线程 × 800×600 约 0.9 GB，更大分辨率需要分块或原子累加
 - **电介质掠射角能量损失**：白色电介质 roughness 0.3 在 75° 为 0.946（导体已补偿，电介质未做）
 - **只支持一个矩形面积光**、无纹理 / 法线贴图、无球形光源（v0.5 已加方向光「太阳」）
-- **体积介质**：单层平板 / 长方体（不支持分层组织）；介质模式关闭光迹追踪；密度场只支持球状团块；
-  异质介质只做 delta tracking（未做 equiangular / 解析分层采样）
+- **体积介质**：渲染器 `trace_vol` 只支持单层平板 / 长方体；多层组织（tissue3 / skin2）目前只有探针实现（v0.5.1）；
+  介质模式关闭光迹追踪；密度场只支持球状团块；异质介质只做 delta tracking（未做 equiangular / 解析分层采样）
 - **环境贴图是等距柱状投影**，未做重要性采样重映射（太阳占约 40% 的采样概率，够用但不极致）
 - **光谱渲染、GPU compute shader**（长期）
 
