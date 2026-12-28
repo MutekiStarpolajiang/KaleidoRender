@@ -1,0 +1,20 @@
+{
+  "mesh": "../assets/wrench_lowpoly.obj",
+  "verts": 200,
+  "faces": 457,
+  "size": 128,
+  "steps": 300,
+  "seconds": 21.59,
+  "iou_initial": [
+    0.6366,
+    0.6862
+  ],
+  "iou_final": [
+    0.9952,
+    0.9957
+  ],
+  "mean_vertex_err_initial": 0.0516,
+  "mean_vertex_err_final": 0.0629,
+  "loss_initial": 0.34705,
+  "loss_final": 0.03388
+}
